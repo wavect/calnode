@@ -19,6 +19,15 @@ func (h *Handler) handoffKind(et *bookableEventType) string {
 	return h.handoff.Events[et.ID]
 }
 
+// Non-interactive clients never saw the v3 offer. Missing or invalid
+// responses must not create even an unanswered schedule entry.
+func (h *Handler) enrolledKind(et *bookableEventType, presentation []byte) string {
+	if h.handoff.Optional() && presentation == nil {
+		return ""
+	}
+	return h.handoffKind(et)
+}
+
 // Check actual enrolment, including on reschedule. Enabling a type later
 // must never imply that an older booking is part of the handoff.
 func (h *Handler) handoffNotice(ctx context.Context, id, lang string) *handoff.Notice {

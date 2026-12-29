@@ -111,8 +111,12 @@ func setupChoice(t *testing.T, kind, version, lang string, accepted *bool) fixtu
 	_, err = database.Exec("INSERT INTO event_types (id,user_id,slug,name,duration_minutes) VALUES (?,?,'demo','Call',30)", et, host)
 	check(t, err)
 	start := time.Date(2030, 4, 4, 10, 0, 0, 0, time.FixedZone("CEST", 7200))
+	var presentation []byte
+	if strings.HasSuffix(version, "-v3") {
+		presentation = make([]byte, 32)
+	}
 	b, err := booking.New(database).Create(t.Context(), booking.CreateParams{
-		EventTypeID: et, HostIDs: []string{host}, StartAt: start, EndAt: start.Add(30 * time.Minute),
+		PresentationHash: presentation, EventTypeID: et, HostIDs: []string{host}, StartAt: start, EndAt: start.Add(30 * time.Minute),
 		LocationType: "google_meet", HandoffKind: kind, ConsentVersion: version, ConsentLang: lang, ConsentAccepted: accepted,
 		Organizer: booking.Attendee{Name: "Private name", Email: "booker@example.invalid", Locale: "de"},
 	})
@@ -286,7 +290,7 @@ func TestHandoffUnverifiedChoice(t *testing.T) {
 			if change != "before first publish" {
 				for range 2 {
 					e := read()
-					if e.Revision != 1 || e.Consent == nil || e.Consent.Verified || !e.Consent.Accepted || e.Consent.Email != "booker@example.invalid" || e.Consent.Lang != "zh" || e.Consent.Version != "example-v2" {
+					if e.Revision != 1 || e.Consent == nil || e.Consent.Verified || e.Consent.Accepted == nil || !*e.Consent.Accepted || e.Consent.Email != "booker@example.invalid" || e.Consent.Lang != "zh" || e.Consent.Version != "example-v2" {
 						t.Fatalf("wrong choice %+v", e.Consent)
 					}
 					var created string
@@ -343,7 +347,7 @@ func TestHandoffDeclineSuppression(t *testing.T) {
 			check(t, err)
 			var e event
 			check(t, json.Unmarshal(raw, &e))
-			if e.Consent == nil || e.Consent.Accepted || e.Consent.Verified || e.Revision != 1 {
+			if e.Consent == nil || e.Consent.Accepted == nil || *e.Consent.Accepted || e.Consent.Verified || e.Revision != 1 {
 				t.Fatal("lost early decline")
 			}
 		}

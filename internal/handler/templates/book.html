@@ -246,8 +246,8 @@ body {
           <legend>{{.Label}}</legend>
           <p id="recording-details">{{.Details}} <a href="{{.PrivacyURL}}" target="_blank" rel="noopener noreferrer">{{.PrivacyLabel}}</a></p>
           <div class="booking-options">
-            <label><input type="radio" name="recording-choice" value="yes" required autocomplete="off">{{.YesLabel}}</label>
-            <label><input type="radio" name="recording-choice" value="no" required autocomplete="off">{{.NoLabel}}</label>
+            <label><input type="radio" name="recording-choice" value="yes" {{if not .PresentationToken}}required{{end}} autocomplete="off">{{.YesLabel}}</label>
+            <label><input type="radio" name="recording-choice" value="no" {{if not .PresentationToken}}required{{end}} autocomplete="off">{{.NoLabel}}</label>
           </div>
         </fieldset>
         {{else}}
@@ -700,8 +700,14 @@ body {
   $('cal-back-btn').addEventListener('click', () => setStep('cal'));
 
   // ── Booking form ──────────────────────────────────────────────────────────
+  {{.ChoiceJS}}
+  const offer = {{.ConsentOffer}};
+  let requestFor = bookingRequest('', offer);
   const choice = $('booking-choice');
+  let choiceRevision = 0;
+  choice?.addEventListener('change', () => choiceRevision++);
   function refreshChoice() {
+    choiceRevision++;
     document.querySelectorAll('[data-meeting-notice]').forEach(n => { n.hidden = !!$('f-phone')?.value.trim(); });
     if (!choice) return;
     choice.querySelectorAll('input').forEach(radio => { radio.checked = false; });
@@ -710,6 +716,7 @@ body {
   $('f-phone')?.addEventListener('input', refreshChoice);
   if (choice) {
     $('f-email').addEventListener('input', refreshChoice);
+    $('booking-form').elements.name.addEventListener('input', refreshChoice);
     window.addEventListener('pageshow', refreshChoice);
     refreshChoice();
   }
@@ -725,16 +732,8 @@ body {
       return;
     }
 
-    let decision;
-    if (choice && !form.elements.phone?.value.trim()) {
-      if (choice.disabled) refreshChoice();
-      const selected = choice.querySelector('input:checked');
-      if (!selected) {
-        choice.querySelector('input').reportValidity();
-        return;
-      }
-      decision = { accepted: selected.value === 'yes', notice_version: choice.dataset.version, lang: choice.dataset.lang };
-    }
+    const revision = choiceRevision;
+    const decision = visibleChoice(choice, offer, form.elements.phone?.value.trim());
 
     // Collect intake question answers and validate required fields.
     const answers = [];
@@ -764,10 +763,7 @@ body {
     btn.disabled = true; btn.textContent = t('confirming'); errEl.textContent = '';
 
     try {
-      const r = await fetch('/v1/bookings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const request = await requestFor({
           event_type_slug: SLUG,
           start_at: pickedSlot.start,
           name: form.name.value.trim(),
@@ -778,8 +774,8 @@ body {
           language: new URLSearchParams(location.search).get("lang") === "zh" ? "zh" : LOCALE,
           hp_extra: form.hp_extra.value,
           answers,
-        }),
-      });
+      }, () => revision === choiceRevision && submittedView === viewVersion);
+      const r = await fetch('/v1/bookings', request);
 
       if (submittedView !== viewVersion) {
         btn.disabled = false; btn.textContent = t('confirm_booking');
@@ -819,6 +815,7 @@ body {
         renderHosts(booked.hosts.map(h => h.id));
       }
 
+      requestFor = bookingRequest('', offer);
       $('confirm-time').textContent = `${fmtDate(pickedDate)} · ${fmtTime(pickedSlot.start)}`;
       showView('confirm-view');
       {{if .Receipt}}

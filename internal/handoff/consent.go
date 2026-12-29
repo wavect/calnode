@@ -9,14 +9,15 @@ import (
 // Offer is available only for operators who can honor the local processing
 // and protected summary delivery described here.
 type Offer struct {
-	Version      string `json:"notice_version"`
-	Lang         string `json:"lang"`
-	Label        string `json:"label"`
-	YesLabel     string `json:"yes_label"`
-	NoLabel      string `json:"no_label"`
-	Details      string `json:"details"`
-	PrivacyURL   string `json:"privacy_url"`
-	PrivacyLabel string `json:"privacy_label"`
+	PresentationToken string `json:"presentation_token,omitempty"`
+	Version           string `json:"notice_version"`
+	Lang              string `json:"lang"`
+	Label             string `json:"label"`
+	YesLabel          string `json:"yes_label"`
+	NoLabel           string `json:"no_label"`
+	Details           string `json:"details"`
+	PrivacyURL        string `json:"privacy_url"`
+	PrivacyLabel      string `json:"privacy_label"`
 }
 
 func (c Config) Offer(lang string) *Offer {
@@ -56,6 +57,18 @@ func (c Config) Offer(lang string) *Offer {
 	default:
 		return nil
 	}
+	if c.Optional() {
+		switch lang {
+		case "de":
+			o.Details = "So kannst du Entscheidungen und nächste Schritte nachlesen, ohne mitzuschreiben. Deine Wahl ist freiwillig und gilt nur für diese Buchung, auch wenn sich der Termin verschiebt. Du kannst jederzeit widerrufen. Der Termin bleibt gleich. " + c.Operator + " zeichnet Ton, Video und geteilte Bildschirme nur auf, wenn alle Anwesenden zugestimmt haben und eindeutig zugeordnet sind. Aufnahme, Speicherung, Transkription und KI-Zusammenfassung erfolgen auf eigenen Systemen in Österreich. Die Videoplattform verarbeitet das Gespräch weiterhin. Nur nach erfolgreicher Aufnahme und Prüfung erhältst du für höchstens sieben Tage persönlichen, geschützten Zugriff auf die Zusammenfassung. Bei Nein oder ohne Auswahl fragen wir einmal per E-Mail nach. Ohne dein Ja gibt es keine Aufnahme. Du kannst der Nachfrage jederzeit widersprechen."
+		case "en":
+			o.Details += " Your choice is optional and applies only to this booking, including if it is rescheduled. We must identify everyone before recording. If you choose No or leave this blank, we will ask once by email. You can opt out of this follow-up at any time. No recording without your Yes."
+		case "es":
+			o.Details += " La elección es opcional y solo vale para esta reserva, aunque cambie la hora de la reunión. Antes de grabar debemos identificar a todos los asistentes. Si eliges No o lo dejas en blanco, te preguntaremos una vez por correo. Puedes rechazar este mensaje en cualquier momento. Sin tu sí no grabaremos."
+		case "zh":
+			o.Details += " 本项可选，仅适用于本次预约，改期后仍然有效。开始录制前须核实所有与会者的身份。如果你选择“否”或未作选择，我们会通过邮件再询问一次。你可以随时拒收这封邮件。未经你明确同意，我们不会录制。"
+		}
+	}
 	return o
 }
 
@@ -88,7 +101,7 @@ func UnambiguousObject(raw []byte) bool {
 // Choice distinguishes a deliberate no from a missing response. Unsupported
 // input leaves ordinary booking available. Never accept proof fields from HTTP.
 func (c Config) Choice(raw json.RawMessage) (version, lang string, accepted *bool) {
-	if len(raw) == 0 || !noticeVersion.MatchString(c.Version) || !UnambiguousObject(raw) {
+	if c.Optional() || len(raw) == 0 || !noticeVersion.MatchString(c.Version) || !UnambiguousObject(raw) {
 		return "", "", nil
 	}
 	var choice struct {
@@ -110,5 +123,5 @@ type bookingConsent struct {
 	Version  string `json:"notice_version"`
 	Lang     string `json:"lang"`
 	Verified bool   `json:"verified"` // Calnode's public booker address is self-asserted.
-	Accepted bool   `json:"accepted"`
+	Accepted *bool  `json:"accepted"`
 }

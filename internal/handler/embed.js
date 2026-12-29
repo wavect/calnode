@@ -85,7 +85,8 @@
     if (!o || !['en', 'de', 'es', 'zh'].includes(o.lang) ||
         !['notice_version', 'label', 'details', 'yes_label', 'no_label', 'privacy_url', 'privacy_label'].every(function (key) {
           return typeof o[key] === 'string' && o[key].trim();
-        }) || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,60}-v2$/.test(o.notice_version)) return false;
+        }) || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,60}-v[23]$/.test(o.notice_version)) return false;
+    if (o.notice_version.endsWith('-v3') && !/^[A-Za-z0-9_-]{75}$/.test(o.presentation_token)) return false;
     try {
       var u = new URL(o.privacy_url);
       return u.protocol === 'https:' && !u.username && !u.password && !u.search;
@@ -642,11 +643,13 @@
         qInputs.push({ q: q, inp: inp });
       });
       var offer = this.info.booking_consent;
-      var choice;
+      var choice, choiceRevision = 0;
+      var requestFor = bookingRequest(BASE, offer);
       var expectedLang = ['en','de','es','zh'].includes(this.bookingLanguage) ? this.bookingLanguage : 'en';
       if (this.info.location_type === 'google_meet' && this.info.price_cents === 0 && validOffer(offer) && offer.lang === expectedLang) {
         var option = function (value, label) {
-          var radio = el('input', { type: 'radio', name: 'recording-choice', value: value, required: 'required', autocomplete: 'off' });
+          var radio = el('input', { type: 'radio', name: 'recording-choice', value: value, autocomplete: 'off' });
+          radio.required = !offer.presentation_token;
           return el('label', {}, [radio, document.createTextNode(label)]);
         };
         choice = el('fieldset', { class: 'booking-choice', lang: offer.lang, 'aria-describedby': 'recording-details' }, [
@@ -657,12 +660,15 @@
           el('div', { class: 'booking-options' }, [option('yes', offer.yes_label), option('no', offer.no_label)]),
         ]);
         form.appendChild(choice);
+        choice.addEventListener('change', function () { choiceRevision++; });
         var refreshChoice = function () {
+          choiceRevision++;
           choice.querySelectorAll('input').forEach(function (radio) { radio.checked = false; });
           choice.hidden = choice.disabled = !!phone.value.trim();
         };
         phone.addEventListener('input', refreshChoice);
         email.addEventListener('input', refreshChoice);
+        name.addEventListener('input', refreshChoice);
         refreshChoice();
       }
       var errBox = el('p', { class: 'form-error' });
@@ -671,16 +677,8 @@
       form.addEventListener('submit', function (e) {
         e.preventDefault();
         errBox.textContent = '';
-        var decision;
-        if (choice && !phone.value.trim()) {
-          if (choice.disabled) refreshChoice();
-          var selected = choice.querySelector('input:checked');
-          if (!selected) {
-            choice.querySelector('input').reportValidity();
-            return;
-          }
-          decision = { accepted: selected.value === 'yes', notice_version: offer.notice_version, lang: offer.lang };
-        }
+        var revision = choiceRevision;
+        var decision = visibleChoice(choice, offer, phone.value.trim());
         cta.disabled = true; cta.textContent = t(self.i18n, 'confirming');
         var answers = [];
         qInputs.forEach(function (x) {
@@ -696,11 +694,12 @@
         // Track the attempt without retaining a detached form or its fields.
         var attempt = {};
         self.pendingSubmission = attempt;
-        fetch(BASE + '/v1/bookings', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ event_type_slug: self.slug, start_at: slot.start, name: name.value.trim(), email: email.value.trim().toLowerCase(), phone: phone.value.trim(), timezone: TZ, language: self.bookingLanguage, hp_extra: hp.value, answers: answers,
+        requestFor({ event_type_slug: self.slug, start_at: slot.start, name: name.value.trim(), email: email.value.trim().toLowerCase(), phone: phone.value.trim(), timezone: TZ, language: self.bookingLanguage, hp_extra: hp.value, answers: answers,
             booking_consent: decision,
-          }),
+        }, function () {
+          return form.isConnected && self.state.slot === slot && self.pendingSubmission === attempt && revision === choiceRevision;
+        }).then(function (request) {
+          return fetch(BASE + '/v1/bookings', request);
         }).then(function (r) {
           return r.json().then(function (data) { return { ok: r.ok, status: r.status, data: data, replay: r.headers.has('Idempotency-Replayed') }; });
         }).then(function (res) {
@@ -733,7 +732,7 @@
           }
           self.dispatchEvent(new CustomEvent('calnode:booked', { bubbles: true, composed: true, detail: res.data }));
         }).catch(function (err) {
-          errBox.textContent = err.message || t(self.i18n, 'booking_failed_error');
+          errBox.textContent = offer?.presentation_token && err.message === 'form changed' ? t(self.i18n, 'booking_failed_error') : err.message || t(self.i18n, 'booking_failed_error');
           cta.disabled = false; cta.textContent = t(self.i18n, 'confirm_booking');
         });
       });

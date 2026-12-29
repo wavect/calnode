@@ -47,6 +47,7 @@ type bookQuestion struct {
 type bookPageData struct {
 	Receipt          *receiptPanel
 	ReceiptJS        template.JS
+	ChoiceJS         template.JS
 	HandoffNotice    *handoff.Notice
 	ConsentOffer     *handoff.Offer
 	PhoneChoice      bool
@@ -447,7 +448,7 @@ func (h *Handler) PublicEventType(w http.ResponseWriter, r *http.Request) {
 		"i18n":               json.RawMessage(i18nJSON),
 	}
 	if h.handoffKind(&bookableEventType{ID: etID, PriceCents: priceCents, LocationType: locType}) != "" {
-		if offer := h.handoff.Offer(offerLanguage(r, loc.Code)); offer != nil {
+		if offer := h.handoff.Present(etID, offerLanguage(r, loc.Code)); offer != nil {
 			w.Header().Set("Cache-Control", "private, no-store")
 			response["booking_consent"] = offer
 		}
@@ -559,7 +560,7 @@ func (h *Handler) BookPage(w http.ResponseWriter, r *http.Request) {
 	var offer *handoff.Offer
 	if h.handoffKind(&bookableEventType{ID: etID, PriceCents: priceCents, LocationType: locType}) != "" {
 		notice = h.handoff.Notice(offerLanguage(r, loc.Code))
-		offer = h.handoff.Offer(offerLanguage(r, loc.Code))
+		offer = h.handoff.Present(etID, offerLanguage(r, loc.Code))
 		// Tracking scripts on a booking page could read the answer or join link
 		// even when neither is included in a conversion event.
 		track = trackingSettings{}
@@ -572,6 +573,7 @@ func (h *Handler) BookPage(w http.ResponseWriter, r *http.Request) {
 	}
 	data := bookPageData{
 		Receipt:             panel,
+		ChoiceJS:            template.JS(choiceJS),  // #nosec G203 -- embedded static helper
 		ReceiptJS:           template.JS(receiptJS), // #nosec G203 -- embedded static renderer only
 		HandoffNotice:       notice,
 		ConsentOffer:        offer,

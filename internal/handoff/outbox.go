@@ -7,8 +7,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/mail"
 	"os"
 	"regexp"
@@ -42,6 +44,24 @@ func Run(ctx context.Context, db *sql.DB, cfg Config, log *slog.Logger) {
 	if cfg.Dir == "" {
 		return
 	}
+	if s := cfg.schedule; s != nil {
+		ln, err := net.Listen("tcp4", s.address)
+		if err != nil {
+			log.Error("private schedule unavailable: check bind address")
+			return
+		}
+		done := make(chan struct{})
+		defer func() {
+			_ = ln.Close()
+			<-done
+		}()
+		go func() {
+			defer close(done)
+			if err := s.serve(ctx, ln); err != nil && ctx.Err() == nil {
+				log.Error("private schedule stopped")
+			}
+		}()
+	}
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -58,6 +78,13 @@ func Run(ctx context.Context, db *sql.DB, cfg Config, log *slog.Logger) {
 }
 
 func syncOutbox(ctx context.Context, db *sql.DB, cfg Config, now time.Time) error {
+	var gen *generation
+	if cfg.schedule != nil {
+		cfg.schedule.gate.Lock()
+		defer cfg.schedule.gate.Unlock()
+		cfg.schedule.current = nil
+		gen = &generation{at: now, db: db}
+	}
 	if err := checkDir(cfg.Dir); err != nil {
 		return err
 	}
@@ -96,17 +123,24 @@ func syncOutbox(ctx context.Context, db *sql.DB, cfg Config, now time.Time) erro
 			failed = errors.New("invalid booking ID")
 			continue
 		}
-		if err := publish(ctx, db, cfg, root, id, now); err != nil {
+		if err := publish(ctx, db, cfg, root, id, now, gen); err != nil {
 			failed = err
 		}
 	}
 	if failed != nil {
 		return failed
 	}
-	return root.WriteFile(".ready", []byte(now.UTC().Format(time.RFC3339Nano)+"\n"), 0600)
+	if err := root.WriteFile(".ready", []byte(now.UTC().Format(time.RFC3339Nano)+"\n"), 0600); err != nil {
+		return err
+	}
+	if gen != nil {
+		fmt.Fprintf(&gen.lines, "{\"count\":%d}\n", gen.count)
+		cfg.schedule.current = gen
+	}
+	return nil
 }
 
-func publish(ctx context.Context, db *sql.DB, cfg Config, root *os.Root, id string, now time.Time) error {
+func publish(ctx context.Context, db *sql.DB, cfg Config, root *os.Root, id string, now time.Time, gen *generation) error {
 	// A single publisher owns this directory. Remove remnants of an interrupted
 	// write before retrying, including when the booking has since expired.
 	tmp := "." + id + ".tmp"
@@ -138,6 +172,11 @@ func publish(ctx context.Context, db *sql.DB, cfg Config, root *os.Root, id stri
 		return err
 	}
 	data = append(data, '\n')
+	if gen != nil {
+		if err := gen.add(e, data); err != nil {
+			return err
+		}
+	}
 	if info, err := root.Lstat(name); err == nil && info.Mode().IsRegular() && info.Mode().Perm() == 0600 && info.Size() == int64(len(data)) {
 		if prev, err := root.ReadFile(name); err == nil && bytes.Equal(prev, data) {
 			return nil
@@ -179,7 +218,7 @@ func snapshot(ctx context.Context, db *sql.DB, cfg Config, id string, now time.T
 	}
 	defer tx.Rollback()
 	var revision, expires int64
-	var retired bool
+	var retired, presented bool
 	var previous []byte
 	var eventID, status, start, end string
 	var choice bookingConsent
@@ -190,14 +229,18 @@ func snapshot(ctx context.Context, db *sql.DB, cfg Config, id string, now time.T
         SELECT h.kind, h.revision, h.fingerprint, h.expires_at, h.retired,
                COALESCE(b.event_type_id,''), COALESCE(b.status,''), COALESCE(b.start_at,''),
                COALESCE(b.end_at,''), COALESCE(b.location_value,''),
-               h.consent_version,h.consent_lang,h.consent_revision,h.consent_accepted,COALESCE(b.created_at,'')
+               h.consent_version,h.consent_lang,h.consent_revision,h.consent_accepted,COALESCE(b.created_at,''),h.presentation_hash IS NOT NULL
         FROM booking_handoff h LEFT JOIN bookings b ON b.id=h.booking_id
         WHERE h.booking_id=?`, id).
-		Scan(&e.Kind, &revision, &previous, &expires, &retired, &eventID, &status, &start, &end, &e.URL, &choice.Version, &choice.Lang, &consentRevision, &accepted, &choice.At)
+		Scan(&e.Kind, &revision, &previous, &expires, &retired, &eventID, &status, &start, &end, &e.URL, &choice.Version, &choice.Lang, &consentRevision, &accepted, &choice.At, &presented)
 	if err != nil {
 		return e, false, err
 	}
-	cancel := retired || status != "confirmed" || cfg.Events[eventID] != e.Kind
+	// Only initial, valid presentations can enter the optional feed.
+	// Switching versions must not re-enrol old bookings.
+	optional := cfg.Optional() || presented
+	cancel := optional && (!cfg.Optional() || !presented || consentRevision != 1 || choice.Version != cfg.Version || cfg.Offer(choice.Lang) == nil)
+	cancel = cancel || retired || status != "confirmed" || cfg.Events[eventID] != e.Kind
 	if !cancel {
 		s, startErr := time.Parse(time.RFC3339, start)
 		t, endErr := time.Parse(time.RFC3339, end)
@@ -225,6 +268,13 @@ func snapshot(ctx context.Context, db *sql.DB, cfg Config, id string, now time.T
 		// Isolate unsupported records with a tombstone. A real database or
 		// filesystem failure still makes the entire pass untrustworthy.
 		cancel = len(e.Attendees) < 2 || !meet.MatchString(e.URL)
+		if !cancel && optional {
+			at, err := time.Parse(time.RFC3339, choice.At)
+			startAt, _ := time.Parse(time.RFC3339, e.Start)
+			endAt, _ := time.Parse(time.RFC3339, e.End)
+			cancel = len(e.Attendees) != 2 || err != nil || !at.Before(startAt) || endAt.Sub(startAt) > 8*time.Hour ||
+				e.Attendees[0].Lang != choice.Lang || !scheduleEmail.MatchString(e.Attendees[0].Email) || !scheduleEmail.MatchString(e.Attendees[1].Email)
+		}
 	}
 	if cancel {
 		if !retired {
@@ -233,10 +283,12 @@ func snapshot(ctx context.Context, db *sql.DB, cfg Config, id string, now time.T
 		}
 		e = event{ID: id, Cancelled: true}
 	}
-	// A no remains a suppression signal. Never reuse an earlier yes on a new revision.
-	if !cancel && consentRevision == 1 && accepted.Valid && (!accepted.Bool || revision <= 1) &&
+	// V3 follows the same booking. Only v2 affirmative choices expire on a move.
+	if !cancel && consentRevision == 1 && (accepted.Valid || presented) && (presented || !accepted.Bool || revision <= 1) &&
 		choice.Version == cfg.Version && cfg.Offer(choice.Lang) != nil {
-		choice.Accepted = accepted.Bool
+		if accepted.Valid {
+			choice.Accepted = &accepted.Bool
+		}
 		// participants orders the booker first. Only the server supplies the
 		// address, creation timestamp and verification status.
 		choice.Email = e.Attendees[0].Email
@@ -249,7 +301,7 @@ func snapshot(ctx context.Context, db *sql.DB, cfg Config, id string, now time.T
 	digest := sha256.Sum256(payload)
 	if !bytes.Equal(previous, digest[:]) {
 		revision++
-		if revision > 1 && e.Consent != nil && e.Consent.Accepted {
+		if !presented && revision > 1 && e.Consent != nil && e.Consent.Accepted != nil && *e.Consent.Accepted {
 			e.Consent = nil
 			payload, err = json.Marshal(e)
 			if err != nil {
@@ -273,6 +325,8 @@ func snapshot(ctx context.Context, db *sql.DB, cfg Config, id string, now time.T
 	e.Revision = revision
 	return e, false, tx.Commit()
 }
+
+var scheduleEmail = regexp.MustCompile(`^[a-zA-Z0-9_+.'-]{1,64}@[a-zA-Z0-9.-]{1,180}\.[a-zA-Z]{2,63}$`)
 
 var ianaName = regexp.MustCompile(`^(UTC|[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)+)$`)
 
