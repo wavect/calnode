@@ -7,6 +7,9 @@ type Notice struct {
 }
 
 func (c Config) Notice(lang string) *Notice {
+	if c.Optional() && (&Offer{Version: c.Version}).Checkbox() {
+		return c.meetingNotice(lang)
+	}
 	if lang == "es" && c.PrivacyES != "" {
 		return &Notice{Text: "Reservar no equivale a consentir. Para grabar con " + c.ToolName + ", todas las personas presentes deben aceptar de forma individual y voluntaria antes de empezar. La misma reunión está disponible sin grabación. Puedes retirar tu consentimiento en cualquier momento.", Label: "Privacidad y retirada del consentimiento", URL: c.PrivacyES}
 	}

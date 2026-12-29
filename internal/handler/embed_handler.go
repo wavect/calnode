@@ -12,8 +12,11 @@ import (
 //go:embed embed.js
 var widgetSource []byte
 
+//go:embed assets/booking-choice.js
+var choiceJS string
+
 // Keep the receipt logic inside the widget closure and include it in the ETag.
-var embedJS = bytes.Replace(widgetSource, []byte("/* receipt-renderer */"), []byte(receiptJS), 1)
+var embedJS = bytes.Replace(widgetSource, []byte("/* receipt-renderer */"), []byte(choiceJS+"\n"+receiptJS), 1)
 
 //go:embed templates/booking.css
 var bookingCSS []byte

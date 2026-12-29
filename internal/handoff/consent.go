@@ -9,14 +9,15 @@ import (
 // Offer is available only for operators who can honor the local processing
 // and protected summary delivery described here.
 type Offer struct {
-	Version      string `json:"notice_version"`
-	Lang         string `json:"lang"`
-	Label        string `json:"label"`
-	YesLabel     string `json:"yes_label"`
-	NoLabel      string `json:"no_label"`
-	Details      string `json:"details"`
-	PrivacyURL   string `json:"privacy_url"`
-	PrivacyLabel string `json:"privacy_label"`
+	PresentationToken string `json:"presentation_token,omitempty"`
+	Version           string `json:"notice_version"`
+	Lang              string `json:"lang"`
+	Label             string `json:"label"`
+	YesLabel          string `json:"yes_label"`
+	NoLabel           string `json:"no_label"`
+	Details           string `json:"details"`
+	PrivacyURL        string `json:"privacy_url"`
+	PrivacyLabel      string `json:"privacy_label"`
 }
 
 func (c Config) Offer(lang string) *Offer {
@@ -24,6 +25,9 @@ func (c Config) Offer(lang string) *Offer {
 		return nil
 	}
 	o := &Offer{Version: c.Version, Lang: lang}
+ if o.Checkbox() {
+  return c.meetingOffer(o)
+ }
 	switch lang {
 	case "de":
 		o.Label = "Möchtest du nach dem Termin eine kostenlose Gesprächszusammenfassung?"
@@ -55,6 +59,26 @@ func (c Config) Offer(lang string) *Offer {
 		o.PrivacyURL = c.PrivacyEN
 	default:
 		return nil
+	}
+	if c.Optional() {
+		switch lang {
+		case "de":
+			o.Label = "Dürfen wir das Gespräch für eine mögliche Zusammenfassung aufzeichnen?"
+			o.YesLabel = "Ja, mit Aufnahme"
+			o.Details = "Deine Wahl ist freiwillig, jederzeit widerrufbar und gilt bei Verschiebung derselben Buchung weiter. Der Termin bleibt gleich. Bei Nein oder ohne Auswahl fragen wir einmal per E-Mail nach. Du kannst dem jederzeit widersprechen. Ohne dein Ja gibt es keine Aufnahme. " + c.Operator + " startet erst mit mindestens zwei Personen, wenn alle eindeutig zugeordnet sind und zugestimmt haben. Bleibt eine Person allein, kann die Aufnahme bis zu fünf Minuten weiterlaufen. Bei rechtzeitiger Rückkehr ist kein neues Ja nötig. Ist der Raum leer oder der Anruf beendet, endet die Aufnahme sofort. Ton, Video und geteilte Bildschirme werden auf eigenen Systemen in Österreich aufgezeichnet, gespeichert, transkribiert und mit KI zusammengefasst. Die Videoplattform verarbeitet das Gespräch weiterhin. Nach gesonderter Empfängerprüfung können wir ausschließlich den manuell geprüften Zusammenfassungstext freigeben. Der geschützte Zugang endet spätestens sieben Tage nach Freigabe, bei Widerruf oder Fristablauf früher."
+		case "en":
+			o.Label = "May we record this meeting to prepare a possible summary?"
+			o.YesLabel = "Yes, record the meeting"
+			o.Details = "Your choice is voluntary, revocable at any time and stays with this booking if rescheduled. The appointment is the same either way. If you choose No or leave this blank, we will ask once by email. You can opt out at any time. No recording without your Yes. " + c.Operator + " starts only with at least two people, once everyone is identified and agrees. Recording may continue for up to five minutes with one person remaining. Returning within that time requires no new approval. Recording stops immediately when the room empties or the call ends. We record and store audio, video and shared screens, transcribe and prepare AI summaries on our own systems in Austria. The meeting platform still processes the call. We may release only manually reviewed summary text after a separate recipient check. Protected personal access lasts up to seven days from release and ends sooner upon withdrawal or expiry."
+		case "es":
+			o.Label = "¿Podemos grabar la reunión para preparar un posible resumen?"
+			o.YesLabel = "Sí, grabar la reunión"
+			o.Details = "Tu elección es voluntaria, revocable en cualquier momento y válida si cambia la hora de esta reserva. La cita es la misma. Si eliges No o lo dejas en blanco, te preguntaremos una vez por correo. Puedes oponerte cuando quieras. Sin tu sí no grabaremos. " + c.Operator + " solo empieza con al menos dos personas y tras identificar a todos y obtener su consentimiento. Si queda una persona, la grabación puede continuar hasta cinco minutos. Al volver a tiempo no hay que volver a aceptar. La grabación termina de inmediato al quedar la sala vacía o finalizar la llamada. Grabamos y almacenamos audio, vídeo y pantallas compartidas, transcribimos y resumimos con IA en sistemas propios en Austria. La plataforma sigue procesando la llamada. Solo podríamos compartir el texto del resumen revisado por una persona tras verificar al destinatario por separado. El acceso personal protegido dura hasta siete días desde su concesión y termina antes si se retira el consentimiento o vence el plazo."
+		case "zh":
+			o.Label = "是否同意录制会议，以便我们酌情制作摘要？"
+			o.YesLabel = "是，同意录制"
+			o.Details = "选择完全自愿，可随时撤回，不影响预约，同一预约改期后仍有效。如果选择“否”或未作选择，我们会通过邮件再询问一次。你可随时拒收。未经你明确同意，我们不会录制。" + c.Operator + " 仅在至少有两人参加、所有人身份均已核实且都同意后才开始录制。只剩一人时，录制最多可继续五分钟。在此期间返回无需再次同意。会议室无人或通话结束时立即停止录制。我们在奥地利自有系统上录制和存储音频、视频及共享屏幕内容，并进行转写和 AI 摘要处理。会议平台仍会处理通话内容。仅在另行核实接收者身份后，我们才可能向其提供经人工审核的摘要文本。受保护的个人访问权限从发布起最长七天，撤回同意或更早到期时立即失效。"
+		}
 	}
 	return o
 }
@@ -88,7 +112,7 @@ func UnambiguousObject(raw []byte) bool {
 // Choice distinguishes a deliberate no from a missing response. Unsupported
 // input leaves ordinary booking available. Never accept proof fields from HTTP.
 func (c Config) Choice(raw json.RawMessage) (version, lang string, accepted *bool) {
-	if len(raw) == 0 || !noticeVersion.MatchString(c.Version) || !UnambiguousObject(raw) {
+	if c.Optional() || len(raw) == 0 || !noticeVersion.MatchString(c.Version) || !UnambiguousObject(raw) {
 		return "", "", nil
 	}
 	var choice struct {
@@ -110,5 +134,5 @@ type bookingConsent struct {
 	Version  string `json:"notice_version"`
 	Lang     string `json:"lang"`
 	Verified bool   `json:"verified"` // Calnode's public booker address is self-asserted.
-	Accepted bool   `json:"accepted"`
+	Accepted *bool  `json:"accepted"`
 }

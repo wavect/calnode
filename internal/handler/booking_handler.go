@@ -603,7 +603,7 @@ func (h *Handler) createBookingForSlug(ctx context.Context, slug string, startAt
 		return nil, err
 	}
 	b, err := h.bookingSvc.Create(ctx, booking.CreateParams{
-		HandoffKind:         h.handoffKind(et),
+		HandoffKind:         h.enrolledKind(et, nil),
 		EventTypeID:         et.ID,
 		HostIDs:             candidates,
 		RoutingMode:         et.RoutingMode,
@@ -958,15 +958,16 @@ func (h *Handler) CreateBooking(w http.ResponseWriter, r *http.Request) {
 	kind := h.handoffKind(et)
 	var version, lang string
 	var accepted *bool
+	var presentation []byte
 	if kind != "" && len(req.BookingConsent) > 0 && handoff.UnambiguousObject(rawBody) {
-		version, lang, accepted = h.handoff.Choice(req.BookingConsent)
+		version, lang, accepted, presentation = h.handoff.PresentedChoice(et.ID, req.BookingConsent)
 		// Other supported calendar locales see the English fallback offer.
 		expected := req.Language
 		if expected != "zh" && expected != "de" && expected != "es" && i18n.Get(expected) != nil {
 			expected = "en"
 		}
 		if lang != expected {
-			version, lang, accepted = "", "", nil
+			version, lang, accepted, presentation = "", "", nil, nil
 		}
 	}
 	// Chinese reminders can be requested even when the booking UI falls back
@@ -976,20 +977,22 @@ func (h *Handler) CreateBooking(w http.ResponseWriter, r *http.Request) {
 		attendeeLocale = "zh"
 	}
 	b, err := h.bookingSvc.Create(r.Context(), booking.CreateParams{
-		HandoffKind:     kind,
-		ConsentAccepted: accepted,
-		ConsentVersion:  version,
-		ConsentLang:     lang,
-		EventTypeID:     et.ID,
-		HostIDs:         candidates,
-		RoutingMode:     et.RoutingMode,
-		RRStrategy:      et.RRStrategy,
-		RequiredHosts:   required,
-		OptionalHosts:   optional,
-		StartAt:         startAt.UTC(),
-		EndAt:           endAt,
-		LocationValue:   locValue,
-		LocationType:    et.LocationType,
+		HandoffKind:      h.enrolledKind(et, presentation),
+		PresentationHash: presentation,
+		OfferHash:        h.handoff.OfferHash(lang),
+		ConsentAccepted:  accepted,
+		ConsentVersion:   version,
+		ConsentLang:      lang,
+		EventTypeID:      et.ID,
+		HostIDs:          candidates,
+		RoutingMode:      et.RoutingMode,
+		RRStrategy:       et.RRStrategy,
+		RequiredHosts:    required,
+		OptionalHosts:    optional,
+		StartAt:          startAt.UTC(),
+		EndAt:            endAt,
+		LocationValue:    locValue,
+		LocationType:     et.LocationType,
 		Organizer: booking.Attendee{
 			Name:         req.Name,
 			Email:        req.Email,

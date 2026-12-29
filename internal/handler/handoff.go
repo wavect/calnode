@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 
 	"github.com/calnode/calnode/internal/booking"
@@ -19,18 +20,34 @@ func (h *Handler) handoffKind(et *bookableEventType) string {
 	return h.handoff.Events[et.ID]
 }
 
+// Non-interactive clients never saw a signed offer. Missing or invalid
+// responses must not create even an unanswered schedule entry.
+func (h *Handler) enrolledKind(et *bookableEventType, presentation []byte) string {
+	if h.handoff.Optional() && presentation == nil {
+		return ""
+	}
+	return h.handoffKind(et)
+}
+
 // Check actual enrolment, including on reschedule. Enabling a type later
 // must never imply that an older booking is part of the handoff.
 func (h *Handler) handoffNotice(ctx context.Context, id, lang string) *handoff.Notice {
 	if len(h.handoff.Events) == 0 {
 		return nil
 	}
-	var eventID, kind string
+	var eventID, kind, version, originalLang string
+	var hash []byte
 	err := h.db.QueryRowContext(ctx, `
-        SELECT b.event_type_id, h.kind FROM booking_handoff h JOIN bookings b ON b.id=h.booking_id
-        WHERE h.booking_id=? AND h.retired=0 AND b.status='confirmed'`, id).Scan(&eventID, &kind)
+        SELECT b.event_type_id, h.kind, h.consent_version, h.consent_lang, h.offer_hash FROM booking_handoff h JOIN bookings b ON b.id=h.booking_id
+        WHERE h.booking_id=? AND h.retired=0 AND b.status='confirmed'`, id).Scan(&eventID, &kind, &version, &originalLang, &hash)
 	if err != nil || h.handoff.Events[eventID] != kind {
 		return nil
+	}
+	// A prior booking must not receive the current policy on a later move.
+	if h.handoff.Optional() || len(hash) > 0 {
+		if version != h.handoff.Version || len(hash) == 0 || !bytes.Equal(hash, h.handoff.OfferHash(originalLang)) {
+			return nil
+		}
 	}
 	return h.handoff.Notice(lang)
 }

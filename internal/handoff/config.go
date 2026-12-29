@@ -11,11 +11,12 @@ import (
 	"unicode"
 )
 
-var noticeVersion = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,60}-v2$`)
+var noticeVersion = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,60}-v[234]$`)
 
 var uuid = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$`)
 
 type Config struct {
+	schedule                                *schedule
 	Operator, Version, PrivacyES, PrivacyZH string
 	ToolName, PrivacyEN, PrivacyDE          string
 	Dir                                     string
@@ -58,8 +59,22 @@ func Load() (Config, error) {
 		}
 		c.Events[id] = kind
 	}
+	// Do not silently downgrade a misconfigured offer to a legacy export.
+	if os.Getenv("BOOKING_HANDOFF_LOCAL_CONSENT") == "true" && c.Version == "" {
+		clear(c.Events)
+	}
 	if err := checkDir(c.Dir); err != nil {
 		return Config{}, err
+	}
+	if os.Getenv("BOOKING_HANDOFF_LISTEN") != "" {
+		if !c.Optional() {
+			return Config{}, errSchedule
+		}
+		var err error
+		c.schedule, err = loadSchedule(c.Dir)
+		if err != nil {
+			return Config{}, err
+		}
 	}
 	return c, nil
 }

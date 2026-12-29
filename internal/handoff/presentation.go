@@ -1,0 +1,94 @@
+package handoff
+
+import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"strings"
+	"time"
+)
+
+// A presentation token binds a client response to one recent server-issued
+// offer. It authenticates neither a human viewer nor an email address.
+// The single publisher keeps its signing key in memory. A restart expires
+// outstanding offers without affecting existing bookings or idempotent retries.
+var presentationKey = []byte(rand.Text())
+
+func (c Config) Optional() bool {
+	return (strings.HasSuffix(c.Version, "-v3") || strings.HasSuffix(c.Version, "-v4")) && noticeVersion.MatchString(c.Version)
+}
+
+func (c Config) Present(eventID, lang string) *Offer {
+	offer := c.Offer(lang)
+	if offer != nil && c.Optional() {
+		prefix := make([]byte, 24)
+		binary.BigEndian.PutUint64(prefix, uint64(time.Now().Unix()))
+		rand.Read(prefix[8:])
+		offer.PresentationToken = signedOffer(eventID, offer, prefix)
+	}
+	return offer
+}
+
+// OfferHash binds stored answers to the exact notice, including privacy link.
+// Presentation tokens are intentionally absent so retries and restarts are stable.
+func (c Config) OfferHash(lang string) []byte {
+	if !c.Optional() {
+		return nil
+	}
+	offer := c.Offer(lang)
+	if offer == nil {
+		return nil
+	}
+	data, err := json.Marshal(offer)
+	if err != nil {
+		return nil
+	}
+	sum := sha256.Sum256(data)
+	return sum[:]
+}
+
+func signedOffer(eventID string, o *Offer, prefix []byte) string {
+	h := hmac.New(sha256.New, presentationKey)
+	h.Write(prefix)
+	// Encode the whole localized offer before adding the token.
+	_ = json.NewEncoder(h).Encode([]any{eventID, o})
+	return base64.RawURLEncoding.EncodeToString(h.Sum(prefix))
+}
+
+func (c Config) PresentedChoice(eventID string, raw json.RawMessage) (string, string, *bool, []byte) {
+	if !c.Optional() {
+		version, lang, answer := c.Choice(raw)
+		return version, lang, answer, nil
+	}
+	if !UnambiguousObject(raw) {
+		return "", "", nil, nil
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || len(fields) != 4 {
+		return "", "", nil, nil
+	}
+	var version, lang, token string
+	if json.Unmarshal(fields["notice_version"], &version) != nil || version != c.Version ||
+		json.Unmarshal(fields["lang"], &lang) != nil || json.Unmarshal(fields["presentation_token"], &token) != nil || len(token) != 75 {
+		return "", "", nil, nil
+	}
+	var answer *bool
+	if json.Unmarshal(fields["accepted"], &answer) != nil {
+		return "", "", nil, nil
+	}
+	offer := c.Offer(lang)
+	data, err := base64.RawURLEncoding.Strict().DecodeString(token)
+	if err != nil || len(data) != 56 || offer == nil || !hmac.Equal([]byte(token), []byte(signedOffer(eventID, offer, data[:24]))) {
+		return "", "", nil, nil
+	}
+	issued := int64(binary.BigEndian.Uint64(data))
+	now := time.Now().Unix()
+	if issued > now || now-issued >= 3600 {
+		return "", "", nil, nil
+	}
+	digest := sha256.Sum256(data)
+	return version, lang, answer, digest[:]
+}

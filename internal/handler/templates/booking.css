@@ -277,6 +277,12 @@
   transition: border-color .12s;
 }
 .field select:focus { border-color: #111827; }
+.recording-opt { margin: .5rem 0 .875rem; line-height: 1.4; overflow-wrap: anywhere; }
+.recording-opt[hidden] { display: none; }
+.recording-opt label { display: flex; align-items: center; gap: .55rem; margin: 0; min-height: 44px; font-size: .875rem; font-weight: 400; color: #374151; cursor: pointer; }
+.recording-opt input[type="checkbox"] { margin: 0; padding: 0; width: 18px; height: 18px; flex: none; cursor: pointer; }
+.recording-opt a { display: inline-block; margin-left: calc(18px + .55rem); min-height: 24px; font-size: .8125rem; color: #374151; text-decoration: underline; }
+.recording-opt :focus-visible { outline: 2px solid #374151; outline-offset: 3px; }
 .booking-choice { border: 0; min-width: 0; padding: 0; margin: 1rem 0 .75rem; color: #374151; line-height: 1.45; overflow-wrap: anywhere; }
 .booking-choice[hidden] { display: none; }
 .booking-choice legend { font-size: .9375rem; font-weight: 600; padding: 0; color: #111827; }
