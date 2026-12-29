@@ -817,6 +817,10 @@ func (h *Handler) CreateBooking(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			w.Header().Set("Idempotency-Replayed", "true")
+			// Cross-origin widgets need to distinguish a historical response.
+			if h.receipts != nil {
+				w.Header().Add("Access-Control-Expose-Headers", "Idempotency-Replayed")
+			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(rec.StatusCode)
 			_, _ = w.Write([]byte(rec.ResponseBody))

@@ -18,6 +18,7 @@
   'use strict';
   if (window.customElements && customElements.get('calnode-booking')) return;
 
+  /* receipt-renderer */
   var SELF = document.currentScript;
   var BASE = SELF ? new URL(SELF.src).origin : window.location.origin;
 
@@ -220,7 +221,12 @@
       }
       this.load();
     }
-    disconnectedCallback() { if (this._ro) this._ro.disconnect(); }
+    disconnectedCallback() {
+      if (this._ro) this._ro.disconnect();
+      if (this.clearReceipt) this.clearReceipt();
+      this.clearReceipt = null;
+      this.pendingSubmission = null;
+    }
 
     async load() {
       this.wrap.innerHTML = '';
@@ -229,7 +235,7 @@
       this.wrap.appendChild(el('div', { class: 'loading', text: 'Loading…' }));
       try {
         var lang = langOverride(this);
-        var publicPath = '/v1/event-types/' + encodeURIComponent(this.slug) + '/public' + (lang ? '?lang=' + encodeURIComponent(lang) : '');
+        var publicPath = '/v1/event-types/' + encodeURIComponent(this.slug) + '/public?receipt=1' + (lang ? '&lang=' + encodeURIComponent(lang) : '');
         var r = await Promise.all([
           api(publicPath),
           api('/v1/event-types/' + encodeURIComponent(this.slug) + '/questions'),
@@ -687,14 +693,20 @@
             answers.push({ question_id: x.q.id, value: x.inp.value });
           }
         });
+        // Track the attempt without retaining a detached form or its fields.
+        var attempt = {};
+        self.pendingSubmission = attempt;
         fetch(BASE + '/v1/bookings', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ event_type_slug: self.slug, start_at: slot.start, name: name.value.trim(), email: email.value.trim().toLowerCase(), phone: phone.value.trim(), timezone: TZ, language: self.bookingLanguage, hp_extra: hp.value, answers: answers,
             booking_consent: decision,
           }),
         }).then(function (r) {
-          return r.json().then(function (data) { return { ok: r.ok, status: r.status, data: data }; });
+          return r.json().then(function (data) { return { ok: r.ok, status: r.status, data: data, replay: r.headers.has('Idempotency-Replayed') }; });
         }).then(function (res) {
+          // A closed popup or a different form must not regain the old receipt.
+          if (!form.isConnected || self.state.slot !== slot || self.pendingSubmission !== attempt) return;
+          self.pendingSubmission = null;
           // 409 = the slot went while the form was open. Substitute our own translated
           // copy, matching book.html/manage.html — this is the most common booking
           // failure, and it used to surface the API's raw English message here.
@@ -707,6 +719,18 @@
           // there (top window, so it isn't trapped in the host page's frame).
           if (res.data && res.data.checkout_url) { (window.top || window).location.href = res.data.checkout_url; return; }
           self.state.view = 'confirm'; self.render();
+          var panel = self.info.receipt_panel;
+          if (res.status === 201 && !res.replay && self.info.price_cents === 0 && panel && panel.lang === self.bookingLanguage) {
+            self.clearReceipt = addReceipt(self.card, panel, res.data, slot, self.info.name, TZ, function () {
+              self.clearReceipt = null;
+              self.state.day = null;
+              self.state.slot = null;
+              self.state.view = 'pick';
+              self.render();
+              var first = self.card.querySelector('.cd.available');
+              if (first) first.focus();
+            });
+          }
           self.dispatchEvent(new CustomEvent('calnode:booked', { bubbles: true, composed: true, detail: res.data }));
         }).catch(function (err) {
           errBox.textContent = err.message || t(self.i18n, 'booking_failed_error');

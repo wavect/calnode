@@ -45,6 +45,8 @@ type bookQuestion struct {
 }
 
 type bookPageData struct {
+	Receipt          *receiptPanel
+	ReceiptJS        template.JS
 	HandoffNotice    *handoff.Notice
 	ConsentOffer     *handoff.Offer
 	PhoneChoice      bool
@@ -450,6 +452,14 @@ func (h *Handler) PublicEventType(w http.ResponseWriter, r *http.Request) {
 			response["booking_consent"] = offer
 		}
 	}
+	// Only widgets request the optional panel. Ordinary API clients keep the
+	// same response size and shape.
+	if r.URL.Query().Get("receipt") == "1" {
+		if panel := h.receipt(slug, etID, receiptLanguage(r, loc.Code), priceCents); panel != nil {
+			response["receipt_panel"] = panel
+			w.Header().Set("Cache-Control", "private, no-store")
+		}
+	}
 	h.writeJSON(w, http.StatusOK, response)
 }
 
@@ -555,7 +565,14 @@ func (h *Handler) BookPage(w http.ResponseWriter, r *http.Request) {
 		track = trackingSettings{}
 		w.Header().Set("Cache-Control", "private, no-store")
 	}
+	panel := h.receipt(slug, etID, receiptLanguage(r, loc.Code), priceCents)
+	if panel != nil {
+		track = trackingSettings{}
+		w.Header().Set("Cache-Control", "private, no-store")
+	}
 	data := bookPageData{
+		Receipt:             panel,
+		ReceiptJS:           template.JS(receiptJS), // #nosec G203 -- embedded static renderer only
 		HandoffNotice:       notice,
 		ConsentOffer:        offer,
 		PhoneChoice:         allowPhoneCall && onlineMeetingLocation(locType),
@@ -618,6 +635,13 @@ func (h *Handler) BookPage(w http.ResponseWriter, r *http.Request) {
 	if err := bookTmpl.Execute(w, data); err != nil {
 		h.logger.ErrorContext(r.Context(), "book page: template", "error", err)
 	}
+}
+
+func receiptLanguage(r *http.Request, resolved string) string {
+	if r.URL.Query().Get("lang") == "zh" {
+		return "zh"
+	}
+	return resolved
 }
 
 // A headless client may explicitly request Chinese even though the full

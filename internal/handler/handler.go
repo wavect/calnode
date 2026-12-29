@@ -22,6 +22,7 @@ import (
 )
 
 type Handler struct {
+	receipts             *receiptPack
 	appointmentReminders map[string]bool
 
 	handoff           handoff.Config

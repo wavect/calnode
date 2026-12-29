@@ -87,6 +87,11 @@ func BuildHandler(ctx context.Context, cfg *config.Config, db *sql.DB, logger *s
 	h := handler.New(db, logger)
 	appointmentIDs := appointmentReminderIDs(ctx, cfg, db, logger)
 	h.SetAppointmentReminders(appointmentIDs)
+	if !cfg.DemoMode && cfg.BookingReceiptFile != "" {
+		if err := h.LoadReceiptFile(cfg.BookingReceiptFile); err != nil {
+			logger.Warn("optional booking receipt panel disabled; check BOOKING_RECEIPT_FILE")
+		}
+	}
 	if !cfg.DemoMode && cfg.Handoff.Dir != "" {
 		h.SetHandoff(cfg.Handoff)
 	}

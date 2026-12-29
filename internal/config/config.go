@@ -13,6 +13,7 @@ import (
 )
 
 type Config struct {
+	BookingReceiptFile       string
 	AppointmentReminderSlugs []string
 
 	Handoff        handoff.Config
@@ -137,6 +138,7 @@ func Load() *Config {
 		ZoomClientID:     getEnv("ZOOM_CLIENT_ID", ""),
 		ZoomClientSecret: getEnv("ZOOM_CLIENT_SECRET", ""),
 
+		BookingReceiptFile:       os.Getenv("BOOKING_RECEIPT_FILE"),
 		AppointmentReminderSlugs: splitCSV(os.Getenv("APPOINTMENT_REMINDER_SLUGS")),
 		EmbedAllowedOrigins:      splitCSV(getEnv("EMBED_ALLOWED_ORIGINS", "")),
 		DataDir:                  getEnv("DATA_DIR", "data"),

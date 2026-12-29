@@ -285,6 +285,15 @@ body {
 (function () {
   'use strict';
 
+  {{if .Receipt}}
+  {{.ReceiptJS}}
+  const panel = {{.Receipt}};
+  let clearReceipt;
+  window.addEventListener('pagehide', () => {
+    viewVersion++;
+    if (clearReceipt) { clearReceipt(); clearReceipt = null; }
+  });
+  {{end}}
   const SLUG     = "{{.Slug}}";
   const MAX_DAYS = {{.MaxFutureDays}};
   const PRICE_CENTS = {{.PriceCents}};
@@ -377,7 +386,10 @@ body {
   }
   function toDateStr(y, m, d) { return `${y}-${pad(m+1)}-${pad(d)}`; }
 
+  let viewVersion = 0;
   function showView(id) {
+    viewVersion++;
+    {{if .Receipt}}if (clearReceipt) { clearReceipt(); clearReceipt = null; }{{end}}
     ['slots-view', 'form-view', 'confirm-view'].forEach(v =>
       $(v).classList.toggle('hidden', v !== id)
     );
@@ -748,6 +760,7 @@ body {
       answers.push({ question_id: el.dataset.qid, value });
     }
 
+    const submittedView = viewVersion;
     btn.disabled = true; btn.textContent = t('confirming'); errEl.textContent = '';
 
     try {
@@ -768,6 +781,10 @@ body {
         }),
       });
 
+      if (submittedView !== viewVersion) {
+        btn.disabled = false; btn.textContent = t('confirm_booking');
+        return;
+      }
       if (r.status === 409) {
         errEl.textContent = t('slot_taken_error');
         const ds = toDateStr(pickedDate.getFullYear(), pickedDate.getMonth(), pickedDate.getDate());
@@ -790,6 +807,10 @@ body {
       // matters for round-robin 'even', and includes any optional Group hosts who
       // joined). Falls back to the slot's best-effort face if the body is unusable.
       const booked = await r.json().catch(() => null);
+      if (submittedView !== viewVersion) {
+        btn.disabled = false; btn.textContent = t('confirm_booking');
+        return;
+      }
       // Paid event types: the server holds the slot and returns a Stripe Checkout URL —
       // redirect there to pay. The booking is confirmed by webhook once payment completes.
       if (booked && booked.checkout_url) { window.location.href = booked.checkout_url; return; }
@@ -800,6 +821,16 @@ body {
 
       $('confirm-time').textContent = `${fmtDate(pickedDate)} · ${fmtTime(pickedSlot.start)}`;
       showView('confirm-view');
+      {{if .Receipt}}
+      if (r.status === 201 && !r.headers.has('Idempotency-Replayed')) {
+        clearReceipt = addReceipt(cardEl, panel, booked, pickedSlot, EVENT_NAME, TZ, () => {
+          showView('slots-view');
+          setStep('cal');
+          refreshChoice();
+          cardEl.querySelector('.cd.sel')?.focus();
+        });
+      }
+      {{end}}
 
       if (window.__CALNODE_DL && typeof calnodePush === 'function') {
         var dlAnswers = {};

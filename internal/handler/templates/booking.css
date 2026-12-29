@@ -499,3 +499,27 @@
 .time-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 8px; }
 .time-grid .slot-btn { padding: 12px 4px; font-variant-numeric: tabular-nums; }
 .cd.sel, .slot-btn.sel, .btn-primary { background: var(--booking-accent, #111827) !important; border-color: var(--booking-accent, #111827); color: var(--booking-accent-text, #fff) !important; }
+
+/* Only a confirmed, opted-in receipt replaces the three-pane picker. */
+.card.receipt-open { max-width: 580px; display: block; min-height: 0; color: #1d1d1f; }
+.card.receipt-open .cal-col, .card.receipt-open .info { display: none; }
+.card.receipt-open .right-col { padding: 28px clamp(20px, 5%, 32px); overflow-wrap: anywhere; }
+.receipt-open .confirm-icon { margin-bottom: 12px; }
+.receipt-open .confirm-view h3 { font-size: 1.5rem; line-height: 1.25; letter-spacing: -.025em; margin: 0 0 8px; }
+.receipt-open .confirm-view .when { font-size: 1.0625rem; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.receipt-event, .receipt-attribution, .receipt-ranking, .receipt-clients { font-size: .875rem; line-height: 1.5; color: #424245; }
+.receipt-back { background: none; border: 0; padding: 12px 0; font: inherit; font-size: .875rem; font-weight: 600; color: #36797d; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.receipt-back:focus-visible { outline: 3px solid #36797d; outline-offset: 2px; }
+.receipt-proof { container-type: inline-size; margin-top: 12px; border-top: 1px solid #d2d2d7; padding-top: 20px; }
+.receipt-quote { font-size: 1.125rem; line-height: 1.45; font-weight: 600; letter-spacing: -.015em; text-wrap: pretty; }
+.receipt-attribution { margin: 6px 0 16px; }
+.receipt-ranking { color: #26595c; font-weight: 600; }
+.receipt-clients { margin: 20px 0 12px; }
+.receipt-marks { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(88px,100%),1fr)); gap: 16px 20px; align-items: center; }
+.receipt-logo { width: 100%; max-width: 116px; height: 32px; object-fit: contain; justify-self: center; }
+
+.receipt-open .notice-hint { line-height: 1.5; color: #424245; }
+.receipt-open .notice-hint a { color: #36797d; text-underline-offset: 2px; }
+@container (max-width: 415px) {
+  .receipt-marks:has(> :nth-child(4):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
