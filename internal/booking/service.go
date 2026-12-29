@@ -171,6 +171,13 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (*Booking, error) 
 		return nil, fmt.Errorf("booking: insert: %w", err)
 	}
 
+	if p.HandoffKind != "" {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO booking_handoff (booking_id,kind,expires_at) VALUES (?,?,?)`,
+			bookingID, p.HandoffKind, p.EndAt.Add(24*time.Hour).Unix()); err != nil {
+			return nil, fmt.Errorf("booking: enqueue handoff: %w", err)
+		}
+	}
+
 	// Record every attending host; the primary mirrors bookings.host_id.
 	for _, hostID := range assigned {
 		isPrimary := 0

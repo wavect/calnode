@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/calnode/calnode/internal/handoff"
 	"github.com/calnode/calnode/internal/i18n"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
@@ -44,6 +45,7 @@ type bookQuestion struct {
 }
 
 type bookPageData struct {
+	HandoffNotice    *handoff.Notice
 	PhoneChoice      bool
 	AccentColor      string
 	AccentForeground string
@@ -535,7 +537,12 @@ func (h *Handler) BookPage(w http.ResponseWriter, r *http.Request) {
 	loc := h.resolveLocaleWithFallback(r, brand.FallbackLocale)
 	i18nJSON, _ := loc.JSON()
 
+	var notice *handoff.Notice
+	if h.handoffKind(&bookableEventType{ID: etID, PriceCents: priceCents, LocationType: locType}) != "" {
+		notice = h.handoff.Notice(loc.Code)
+	}
 	data := bookPageData{
+		HandoffNotice:       notice,
 		PhoneChoice:         allowPhoneCall && onlineMeetingLocation(locType),
 		AccentColor:         accentColor,
 		AccentForeground:    accentForeground(accentColor),

@@ -301,6 +301,7 @@ func (h *Handler) rescheduleSideEffects(bCopy booking.Booking, capturedEtID stri
 		return
 	}
 	d.BaseURL = h.publicURL()
+	d.Notice = h.handoffNotice(ctx, bCopy.ID, d.LocaleCode())
 	d.PreviousStartAt = previousStart
 	d.PreviousEndAt = previousEnd
 	h.applyBranding(ctx, &d)

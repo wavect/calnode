@@ -15,6 +15,7 @@ import (
 	"github.com/calnode/calnode/internal/demo"
 	"github.com/calnode/calnode/internal/gcal"
 	"github.com/calnode/calnode/internal/handler"
+	"github.com/calnode/calnode/internal/handoff"
 	"github.com/calnode/calnode/internal/livekit"
 	"github.com/calnode/calnode/internal/llm"
 	"github.com/calnode/calnode/internal/mailer"
@@ -84,6 +85,9 @@ func shadowedEnv(entries []envEntry) []string {
 
 func BuildHandler(ctx context.Context, cfg *config.Config, db *sql.DB, logger *slog.Logger) (*handler.Handler, func()) {
 	h := handler.New(db, logger)
+	if !cfg.DemoMode && cfg.Handoff.Dir != "" {
+		h.SetHandoff(cfg.Handoff)
+	}
 	h.SetBaseURL(cfg.BaseURL)
 	h.SetPublicBaseURL(cfg.PublicBaseURL)
 	// DATA_DIR, defaulting to the relative "data" every deployment has always used.
@@ -328,6 +332,20 @@ func BuildHandler(ctx context.Context, cfg *config.Config, db *sql.DB, logger *s
 // http.Handler and the worker drain func.
 func New(ctx context.Context, cfg *config.Config, db *sql.DB, logger *slog.Logger) (http.Handler, func()) {
 	h, drain := BuildHandler(ctx, cfg, db, logger)
+	// Only the HTTP server publishes. A separate stdio process can enqueue,
+	// but must never race the publisher with an older snapshot.
+	if !cfg.DemoMode && cfg.Handoff.Dir != "" {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			handoff.Run(ctx, db, cfg.Handoff, logger)
+		}()
+		drainWorker := drain
+		drain = func() {
+			drainWorker()
+			<-done
+		}
+	}
 	mux := http.NewServeMux()
 
 	// Ops

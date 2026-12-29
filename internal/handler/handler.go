@@ -12,6 +12,7 @@ import (
 
 	"github.com/calnode/calnode/internal/booking"
 	"github.com/calnode/calnode/internal/calendar"
+	"github.com/calnode/calnode/internal/handoff"
 	"github.com/calnode/calnode/internal/livekit"
 	"github.com/calnode/calnode/internal/llm"
 	"github.com/calnode/calnode/internal/mailer"
@@ -21,6 +22,7 @@ import (
 )
 
 type Handler struct {
+	handoff           handoff.Config
 	db                *sql.DB
 	logger            *slog.Logger
 	bookingSvc        *booking.Service

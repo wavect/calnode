@@ -9,11 +9,13 @@ import (
 	"text/template"
 	"time"
 
+	"github.com/calnode/calnode/internal/handoff"
 	"github.com/calnode/calnode/internal/i18n"
 )
 
 // BookingData carries all the information needed to render booking emails.
 type BookingData struct {
+	Notice             *handoff.Notice // informational notice only, never evidence of consent
 	BookingID          string
 	EventTypeName      string
 	EventTypeSlug      string
@@ -177,13 +179,24 @@ func inTZ(t time.Time, tz string, l *i18n.Locale) string {
 	return l.FormatDateTime(tt) + " " + tt.Format("MST")
 }
 
+func (d BookingData) withNotice(description string) string {
+	if n := d.Notice; n != nil {
+		return description + "\n\n" + n.String()
+	}
+	return description
+}
+
+func (d BookingData) InviteDescription() string {
+	return d.withNotice(d.Tf("calendar_event_booking_id", d.BookingID))
+}
+
 // calDetails is the shared "add to calendar" description for the link builders.
 func (d BookingData) calDetails() string {
 	s := d.Tf("email_booking_with", d.HostName)
 	if d.ManageURL != "" {
 		s += "\n" + d.T("email_manage_this_booking") + " " + d.ManageURL
 	}
-	return s
+	return d.withNotice(s)
 }
 
 // GoogleCalURL builds an "Add to Google Calendar" template link for the booking.
@@ -447,7 +460,9 @@ var confirmOrgTmpl = template.Must(template.New("confirm-org").Parse(
   {{.T "email_calendar_outlook"}}: {{.OutlookCalURL}}
 
 {{.Tf "email_booking_reference" .BookingID}}
-{{if .ManageURL}}
+{{with .Notice}}
+{{.}}
+{{end}}{{if .ManageURL}}
 {{.T "email_manage_link_intro"}}
 {{.ManageURL}}
 {{else}}
@@ -529,7 +544,9 @@ var rescheduleOrgTmpl = template.Must(template.New("reschedule-org").Parse(
   {{.T "email_calendar_outlook"}}: {{.OutlookCalURL}}
 
 {{.Tf "email_booking_reference" .BookingID}}
-{{if .ManageURL}}
+{{with .Notice}}
+{{.}}
+{{end}}{{if .ManageURL}}
 {{.T "email_manage_link_intro_reschedule"}}
 {{.ManageURL}}
 {{end}}{{if .CustomNote}}

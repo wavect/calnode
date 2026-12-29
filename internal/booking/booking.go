@@ -76,6 +76,7 @@ type Answer struct {
 
 // CreateParams is the input to Service.Create.
 type CreateParams struct {
+	HandoffKind string // set only by server configuration, never by the booker
 	EventTypeID string
 	// HostIDs are the candidate hosts. For RoutingMode "round_robin" Create picks
 	// ONE free candidate (least-loaded for this event type; the slice order breaks

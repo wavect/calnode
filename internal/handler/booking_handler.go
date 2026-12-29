@@ -601,6 +601,7 @@ func (h *Handler) createBookingForSlug(ctx context.Context, slug string, startAt
 		return nil, err
 	}
 	b, err := h.bookingSvc.Create(ctx, booking.CreateParams{
+		HandoffKind:         h.handoffKind(et),
 		EventTypeID:         et.ID,
 		HostIDs:             candidates,
 		RoutingMode:         et.RoutingMode,
@@ -943,6 +944,7 @@ func (h *Handler) CreateBooking(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b, err := h.bookingSvc.Create(r.Context(), booking.CreateParams{
+		HandoffKind:   h.handoffKind(et),
 		EventTypeID:   et.ID,
 		HostIDs:       candidates,
 		RoutingMode:   et.RoutingMode,
@@ -1247,7 +1249,7 @@ func (h *Handler) createHostEvents(ctx context.Context, b *booking.Booking, in b
 			// them via the provider's own native invite (Google/Outlook/CalDAV) —
 			// follows their locale like the confirmation email, not English/host-fixed.
 			Summary:        bData.Tf("calendar_event_summary", in.EventTypeName, in.OrganizerName),
-			Description:    bData.Tf("calendar_event_booking_id", b.ID),
+			Description:    bData.InviteDescription(),
 			Location:       location,
 			Start:          b.StartAt,
 			End:            b.EndAt,
@@ -1390,6 +1392,7 @@ func (h *Handler) dispatchBookingConfirmation(b *booking.Booking, in bookingConf
 		h.logger.Error("enqueue reminders", "error", err, "booking_id", b.ID)
 	}
 	bData := mailer.BookingData{
+		Notice:            h.handoffNotice(ctx, b.ID, in.OrganizerLocale),
 		BookingID:         b.ID,
 		EventTypeName:     in.EventTypeName,
 		EventTypeSlug:     in.EventTypeSlug,

@@ -8,9 +8,13 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/calnode/calnode/internal/handoff"
 )
 
 type Config struct {
+	Handoff        handoff.Config
+	handoffErr     error
 	Port           string
 	DatabaseURL    string
 	EncryptionKey  string // platform secret (KEK input); vault derives the real AES key
@@ -149,6 +153,7 @@ func Load() *Config {
 	cfg.DemoMode = getBool("DEMO_MODE", false)
 	cfg.DemoResetInterval = getDuration("DEMO_RESET_INTERVAL", 30*time.Minute)
 
+	cfg.Handoff, cfg.handoffErr = handoff.Load()
 	return cfg
 }
 
@@ -160,6 +165,12 @@ func Load() *Config {
 // UI would end up MORE embeddable than with the setting unset, and nothing in the
 // response would say so.
 func (c *Config) Validate() error {
+	if c.handoffErr != nil {
+		return c.handoffErr
+	}
+	if c.DemoMode && c.Handoff.Dir != "" {
+		return fmt.Errorf("booking handoff cannot run in demo mode")
+	}
 	for _, origin := range c.FrameAncestors {
 		if err := validFrameAncestor(origin); err != nil {
 			return fmt.Errorf("FRAME_ANCESTORS: %w", err)

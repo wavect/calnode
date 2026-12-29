@@ -241,6 +241,7 @@ body {
           {{end}}
         </div>
         {{end}}
+        {{with .HandoffNotice}}<p class="hint notice-hint">{{.Text}} <a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Label}}</a></p>{{end}}
         <p id="form-error" class="form-error" role="alert"></p>
         <button type="submit" id="submit-btn" class="btn-primary">{{call .T "confirm_booking"}}</button>
       </form>
@@ -255,6 +256,7 @@ body {
         <h3>{{call .T "booking_confirmed"}}</h3>
         <p class="when" id="confirm-time"></p>
         <p class="sub">{{call .T "confirmation_email_sent"}}</p>
+        {{with .HandoffNotice}}<p class="hint notice-hint">{{.Text}} <a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Label}}</a></p>{{end}}
       </div>
     </div>
 
