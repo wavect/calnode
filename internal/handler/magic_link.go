@@ -7,12 +7,9 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strings"
 	"time"
-
-	"github.com/calnode/calnode/internal/mailer"
 )
 
 const magicLinkTTL = 15 * time.Minute
@@ -73,7 +70,7 @@ func (h *Handler) sendMagicLink(ctx context.Context, userID, email string) {
 
 	link := h.baseURL + "/v1/auth/magic-link/verify?token=" + raw
 	if h.mailer != nil {
-		if err := h.mailer.Send(ctx, magicLinkMessage(email, link)); err != nil {
+		if err := h.mailer.Send(ctx, h.AppointmentDesign.Login(email, link)); err != nil {
 			h.logger.ErrorContext(ctx, "magic link: send email", "error", err, "user_id", userID)
 		}
 	}
@@ -124,20 +121,4 @@ func (h *Handler) VerifyMagicLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, h.baseURL+"/admin/", http.StatusFound)
-}
-
-// magicLinkMessage builds the login-link email (multipart text + minimal HTML).
-func magicLinkMessage(to, link string) mailer.Message {
-	return mailer.Message{
-		To:      []string{to},
-		Subject: "Your Calnode login link",
-		Text: "Click the link below to sign in to Calnode. It expires in 15 minutes and can be used once.\n\n" +
-			link + "\n\nIf you didn't request this, you can ignore this email.",
-		HTML: fmt.Sprintf(`<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#111827;line-height:1.5">`+
-			`<p>Click the button below to sign in to Calnode. It expires in 15 minutes and can be used once.</p>`+
-			`<p style="margin:24px 0"><a href="%s" style="background:#111827;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;display:inline-block;font-weight:600">Sign in to Calnode</a></p>`+
-			`<p style="font-size:13px;color:#6b7280">Or paste this link into your browser:<br><a href="%s">%s</a></p>`+
-			`<p style="font-size:13px;color:#6b7280">If you didn't request this, you can ignore this email.</p></div>`,
-			link, link, link),
-	}
 }

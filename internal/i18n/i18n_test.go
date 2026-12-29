@@ -467,3 +467,12 @@ func TestAllLocalesHaveMatchingFormatVerbs_allowsLegitimateReordering(t *testing
 		})
 	}
 }
+
+func TestChineseCatalogue(t *testing.T) {
+	for _, code := range []string{"zh", "zh-CN", "zh-cn", "zh-Hans", "zh-Hans-CN"} {
+		l := ResolveWithFallback("es", code, "de")
+		if l.Code != "zh" || Coverage(l) != 1 || l.T("privacy_policy") != "隐私政策" || l.T("email_confirmed_lead") != "你的预约已确认。" {
+			t.Fatal("incomplete Chinese catalogue", code)
+		}
+	}
+}

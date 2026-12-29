@@ -197,6 +197,7 @@ func (h *Handler) ReassignBooking(w http.ResponseWriter, r *http.Request) {
 			h.logger.Error("reassign: load email data", "error", err, "booking_id", bCopy.ID)
 			return
 		}
+		d.Reassigned = true
 		d.BaseURL = h.publicURL()
 		h.applyBranding(ctx, &d)
 		if err := h.loadHostIntoData(ctx, newHostID, &d); err != nil {

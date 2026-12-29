@@ -468,11 +468,7 @@ func (h *Handler) TestEmailConnection(w http.ResponseWriter, r *http.Request) {
 		_, transport = BuildMailer(*cfg)
 	}
 
-	if err := h.mailer.Send(ctx, mailer.Message{
-		To:      []string{user.Email},
-		Subject: "[TEST] Calnode email configuration",
-		Text:    "This is a test email from Calnode. If you received this, your email settings are working correctly.",
-	}); err != nil {
+	if err := h.mailer.Send(ctx, h.AppointmentDesign.DeliveryTest(user.Email)); err != nil {
 		h.logger.ErrorContext(r.Context(), "email connection test: send",
 			"transport", string(transport), "error", err)
 		h.writeError(w, http.StatusInternalServerError, testEmailErrorMessage(err, transport))

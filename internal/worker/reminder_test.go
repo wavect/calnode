@@ -112,8 +112,8 @@ func TestWorker_reminderRespectsAttendeeLocale(t *testing.T) {
 	if !strings.Contains(msg.Subject, "Recordatorio") {
 		t.Errorf("Subject = %q; want the Spanish reminder subject", msg.Subject)
 	}
-	if !strings.Contains(msg.Text, "Hola Ana,") {
-		t.Errorf("Text missing Spanish greeting: %q", msg.Text)
+	if !strings.Contains(msg.Text, "Recordatorio de tu cita") {
+		t.Errorf("Text missing Spanish reminder heading: %q", msg.Text)
 	}
 }
 

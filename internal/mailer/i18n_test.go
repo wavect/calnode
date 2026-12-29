@@ -29,10 +29,10 @@ func TestSendConfirmation_attendeeLocaleTranslatesButHostStaysEnglish(t *testing
 	if !strings.Contains(org.Subject, "Reserva confirmada") {
 		t.Errorf("organizer subject = %q; want Spanish", org.Subject)
 	}
-	if !strings.Contains(org.Text, "Hola Bob Booker,") {
-		t.Errorf("organizer body missing Spanish greeting: %q", org.Text)
+	if !strings.Contains(org.Text, "Reserva confirmada") {
+		t.Errorf("organizer body missing Spanish status: %q", org.Text)
 	}
-	if !strings.Contains(org.Text, "Evento:") || !strings.Contains(org.Text, "Con:") {
+	if !strings.Contains(org.Text, d.EventTypeName) || !strings.Contains(org.Text, "Con:") {
 		t.Errorf("organizer body missing Spanish labels: %q", org.Text)
 	}
 	if !strings.Contains(org.HTML, `lang="es"`) {
@@ -49,7 +49,7 @@ func TestSendConfirmation_attendeeLocaleTranslatesButHostStaysEnglish(t *testing
 	if !strings.Contains(host.Subject, "New booking") {
 		t.Errorf("host subject = %q; want English regardless of attendee locale", host.Subject)
 	}
-	if !strings.Contains(host.Text, "Hi Alice Host,") {
+	if !strings.Contains(host.Text, "New booking") {
 		t.Errorf("host body should stay English: %q", host.Text)
 	}
 	if strings.Contains(host.HTML, `lang="es"`) {
@@ -66,7 +66,7 @@ func TestSendConfirmation_nilLocaleDefaultsToEnglish(t *testing.T) {
 		t.Fatalf("SendConfirmationToAttendee: %v", err)
 	}
 	org := cap.all()[0]
-	if !strings.Contains(org.Text, "Hi Bob Booker,") {
+	if !strings.Contains(org.Text, "Booking confirmed") {
 		t.Errorf("nil Locale should default to English: %q", org.Text)
 	}
 }

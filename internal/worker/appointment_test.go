@@ -95,7 +95,7 @@ func TestAppointmentReminderDelivery(t *testing.T) {
 		name, lang, subject, action string
 		hours                       int
 	}{
-		{"German", "de", "Automatische Terminerinnerung", "Am Termin teilnehmen", 24},
+		{"German", "de", "Automatische Terminerinnerung", "Am Gespräch teilnehmen", 24},
 		{"English", "en", "Automated reminder", "Join meeting", 1},
 		{"Spanish", "es", "Recordatorio automático", "Unirse a la reunión", 24},
 		{"Chinese", "zh", "自动会议提醒", "加入会议", 1},
@@ -103,7 +103,7 @@ func TestAppointmentReminderDelivery(t *testing.T) {
 		{"missing", "en", "Automated reminder", "check your invitation", 1},
 		{"unsafe", "en", "Automated reminder", "check your invitation", 1},
 		{"cancel", "en", "", "", 1}, {"stale", "en", "", "", 24}, {"moved back", "en", "", "", 1}, {"late", "en", "", "", 1}, {"past", "en", "", "", 1},
-		{"host off", "en", "", "", 24}, {"profile off", "en", "", "", 1}, {"unpaid", "en", "", "", 1},
+		{"duplicate booker", "en", "", "", 1}, {"archived host", "de", "", "", 24}, {"host off", "en", "", "", 24}, {"profile off", "en", "", "", 1}, {"unpaid", "en", "", "", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db, svc := setup(t)
@@ -130,6 +130,10 @@ func TestAppointmentReminderDelivery(t *testing.T) {
 			}
 			// For the 1h case the worker also sees a missed 24h job. It must not catch up.
 			switch tc.name {
+			case "duplicate booker":
+				exec("INSERT INTO booking_attendees(id,booking_id,name,email,is_organizer) VALUES('b','bk','Other','other@example.invalid',1)")
+			case "archived host":
+				exec("UPDATE users SET archived_at=CURRENT_TIMESTAMP")
 			case "host off":
 				exec("UPDATE users SET notify_reminder=0")
 			case "cancel":
@@ -165,11 +169,15 @@ func TestAppointmentReminderDelivery(t *testing.T) {
 				t.Fatalf("sent %d, want 1", len(m.sent))
 			}
 			msg := m.sent[0]
-			if len(msg.To) != 1 || msg.To[0] != "guest@example.invalid" || !strings.Contains(msg.Subject, tc.subject) || !strings.Contains(msg.Subject, "Call & Review") {
+			if len(msg.To) != 1 || msg.To[0] != "guest@example.invalid" || strings.Contains(msg.Subject, "Call & Review") || !strings.Contains(msg.Text, msg.Subject) || !strings.Contains(msg.HTML, msg.Subject) {
 				t.Error("wrong recipient or subject")
 			}
+			zone := "Europe/Vienna"
+			if tc.lang == "de" {
+				zone = "Wien"
+			}
 			for _, body := range []string{msg.Text, msg.HTML} {
-				for _, need := range []string{tc.action, tc.subject, "Europe/Vienna", "https://book.example.invalid/manage/"} {
+				for _, need := range []string{tc.action, tc.subject, zone, "https://book.example.invalid/manage/"} {
 					if !strings.Contains(body, need) {
 						t.Errorf("missing %s", need)
 					}
@@ -179,7 +187,7 @@ func TestAppointmentReminderDelivery(t *testing.T) {
 						t.Error("unexpected content")
 					}
 				}
-				if strings.HasPrefix(tc.name, "English") && strings.Contains(body, "Bring the main") {
+				if strings.HasPrefix(tc.name, "English") && strings.Contains(body, "What would you like") {
 					t.Error("prep repeated")
 				}
 			}

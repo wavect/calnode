@@ -1,12 +1,10 @@
 package mailer
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"net/url"
 	"strconv"
-	"text/template"
 	"time"
 
 	"github.com/calnode/calnode/internal/handoff"
@@ -15,6 +13,7 @@ import (
 
 // BookingData carries all the information needed to render booking emails.
 type BookingData struct {
+	Design             *AppointmentDesign
 	Notice             *handoff.Notice // informational notice only, never evidence of consent
 	BookingID          string
 	EventTypeName      string
@@ -69,14 +68,9 @@ type BookingData struct {
 	// emails. Set for host notifications — the manage token is the attendee's
 	// self-serve link, not something the host should action from email.
 	HideManageLink bool
-	// Locale drives T/Tf and all date/time formatting below — the attendee's stored
-	// booking_attendees.locale at send time, resolved by the caller. nil (the zero
-	// value) falls back to English via locale(). Host-facing sends (SendConfirmationToHost
-	// etc.) explicitly clear this to keep host emails in English regardless of the
-	// attendee's language — see those functions' doc comments. Translation is
-	// attendee-facing only, same "public-facing" scope as book.html/manage.html/embed.js;
-	// host is the operator, out of scope (see internal-docs/i18n-plan.md).
-	Locale *i18n.Locale
+	// Host and account notices use the operator language, independently of the attendee.
+	Reassigned bool
+	Locale     *i18n.Locale
 }
 
 // locale returns d.Locale, or English if unset.
@@ -103,6 +97,9 @@ func (d BookingData) Tf(key string, args ...any) string {
 func (d BookingData) Brand() string {
 	if d.BrandName != "" {
 		return d.BrandName
+	}
+	if d.Design != nil && d.Design.OperatorName != "" {
+		return d.Design.OperatorName
 	}
 	return "Calnode"
 }
@@ -234,12 +231,7 @@ func (d BookingData) OutlookCalURL() string {
 
 // SendConfirmationToAttendee sends a booking confirmation email to the organizer/attendee.
 func SendConfirmationToAttendee(ctx context.Context, m Mailer, d BookingData) error {
-	msg := Message{
-		To:      []string{d.OrganizerEmail},
-		Subject: d.subjectOr(d.Tf("email_subject_confirmed", d.EventTypeName)),
-		Text:    render(confirmOrgTmpl, d),
-		HTML:    renderHTML(htmlConfirmOrg, d),
-	}
+	msg := bookingMessage("confirmation", d, false)
 	if d.AttachICS {
 		msg.Attachments = []Attachment{icsAttachment(d, "REQUEST")}
 	}
@@ -254,18 +246,10 @@ func SendConfirmationToHost(ctx context.Context, m Mailer, d BookingData) error 
 	if d.HostEmail == "" {
 		return nil
 	}
+	// Keep the host calendar copy independent of the guest's locale.
+	d.Locale = nil
 	d.HideManageLink = true
-	d.Locale = nil // host emails stay English regardless of the attendee's locale — see BookingData.Locale
-	direct := d
-	if d.PrivateHostURL != "" {
-		direct.LocationValue = d.PrivateHostURL
-	}
-	msg := Message{
-		To:      []string{d.HostEmail},
-		Subject: "New booking: " + d.EventTypeName + " with " + d.OrganizerName,
-		Text:    render(confirmHostTmpl, direct),
-		HTML:    renderHTML(htmlConfirmHost, direct),
-	}
+	msg := bookingMessage("confirmation", d, true)
 	if d.AttachICS {
 		msg.Attachments = []Attachment{icsAttachment(d, "REQUEST")}
 	}
@@ -297,12 +281,7 @@ func SendCancellationToAttendee(ctx context.Context, m Mailer, d BookingData) er
 	if d.OrganizerEmail == "" {
 		return nil
 	}
-	msg := Message{
-		To:      []string{d.OrganizerEmail},
-		Subject: d.subjectOr(d.Tf("email_subject_cancelled", d.EventTypeName)),
-		Text:    render(cancelOrgTmpl, d),
-		HTML:    renderHTML(htmlCancelOrg, d),
-	}
+	msg := bookingMessage("cancellation", d, false)
 	if d.AttachICS {
 		msg.Attachments = []Attachment{icsAttachment(d, "CANCEL")}
 	}
@@ -317,14 +296,10 @@ func SendCancellationToHost(ctx context.Context, m Mailer, d BookingData) error 
 	if d.HostEmail == "" {
 		return nil
 	}
+	// Keep the host calendar copy independent of the guest's locale.
+	d.Locale = nil
 	d.HideManageLink = true
-	d.Locale = nil // host emails stay English regardless of the attendee's locale — see BookingData.Locale
-	msg := Message{
-		To:      []string{d.HostEmail},
-		Subject: "Booking cancelled: " + d.EventTypeName + " with " + d.OrganizerName,
-		Text:    render(cancelHostTmpl, d),
-		HTML:    renderHTML(htmlCancelHost, d),
-	}
+	msg := bookingMessage("cancellation", d, true)
 	if d.AttachICS {
 		msg.Attachments = []Attachment{icsAttachment(d, "CANCEL")}
 	}
@@ -354,12 +329,7 @@ func SendCancellation(ctx context.Context, m Mailer, d BookingData) error {
 // SendRescheduleToAttendee sends a reschedule notification to the organizer/attendee.
 // d.PreviousStartAt / PreviousEndAt must be set to the old times.
 func SendRescheduleToAttendee(ctx context.Context, m Mailer, d BookingData) error {
-	msg := Message{
-		To:      []string{d.OrganizerEmail},
-		Subject: d.subjectOr(d.Tf("email_subject_rescheduled", d.EventTypeName)),
-		Text:    render(rescheduleOrgTmpl, d),
-		HTML:    renderHTML(htmlRescheduleOrg, d),
-	}
+	msg := bookingMessage("reschedule", d, false)
 	if d.AttachICS {
 		msg.Attachments = []Attachment{icsAttachment(d, "REQUEST")}
 	}
@@ -374,14 +344,10 @@ func SendRescheduleToHost(ctx context.Context, m Mailer, d BookingData) error {
 	if d.HostEmail == "" {
 		return nil
 	}
+	// Keep the host calendar copy independent of the guest's locale.
+	d.Locale = nil
 	d.HideManageLink = true
-	d.Locale = nil // host emails stay English regardless of the attendee's locale — see BookingData.Locale
-	msg := Message{
-		To:      []string{d.HostEmail},
-		Subject: "Booking rescheduled: " + d.EventTypeName + " with " + d.OrganizerName,
-		Text:    render(rescheduleHostTmpl, d),
-		HTML:    renderHTML(htmlRescheduleHost, d),
-	}
+	msg := bookingMessage("reschedule", d, true)
 	if d.AttachICS {
 		msg.Attachments = []Attachment{icsAttachment(d, "REQUEST")}
 	}
@@ -410,12 +376,7 @@ func SendReschedule(ctx context.Context, m Mailer, d BookingData) error {
 
 // SendReminder sends a reminder email to the organizer.
 func SendReminder(ctx context.Context, m Mailer, d BookingData) error {
-	if err := m.Send(ctx, Message{
-		To:      []string{d.OrganizerEmail},
-		Subject: d.subjectOr(d.Tf("email_subject_reminder", d.EventTypeName)),
-		Text:    render(reminderOrgTmpl, d),
-		HTML:    renderHTML(htmlReminderOrg, d),
-	}); err != nil {
+	if err := m.Send(ctx, bookingMessage("reminder", d, false)); err != nil {
 		return fmt.Errorf("mailer: reminder: %w", err)
 	}
 	return nil
@@ -426,179 +387,18 @@ func SendReminder(ctx context.Context, m Mailer, d BookingData) error {
 // emailType values. Valid types: "confirmation", "cancellation", "reschedule",
 // "reminder".
 func RenderBody(emailType string, d BookingData) (subject, body, html string, ok bool) {
-	var def string
-	var textTmpl *template.Template
-	switch emailType {
-	case "confirmation":
-		def, textTmpl = d.Tf("email_subject_confirmed", d.EventTypeName), confirmOrgTmpl
-	case "cancellation":
-		def, textTmpl = d.Tf("email_subject_cancelled", d.EventTypeName), cancelOrgTmpl
-	case "reschedule":
-		def, textTmpl = d.Tf("email_subject_rescheduled", d.EventTypeName), rescheduleOrgTmpl
-	case "reminder":
-		def, textTmpl = d.Tf("email_subject_reminder", d.EventTypeName), reminderOrgTmpl
-	default:
-		return "", "", "", false
-	}
-	return d.subjectOr(def), render(textTmpl, d), renderHTML(htmlByType(emailType), d), true
+	msg := bookingMessage(emailType, d, false)
+	return msg.Subject, msg.Text, msg.HTML, msg.Subject != ""
 }
 
-func render(t *template.Template, d BookingData) string {
-	var buf bytes.Buffer
-	if err := t.Execute(&buf, d); err != nil {
-		return fmt.Sprintf("(template render error: %v)", err)
+// BookingPreview renders the administrator's existing test send. It never
+// consumes a marketing grant or attaches a calendar invitation.
+func BookingPreview(kind string, d BookingData) Message {
+	d.Locale = d.operatorLocale()
+	msg := bookingMessage(kind, d, false)
+	if msg.artwork != nil {
+		msg.artwork.kind = ""
 	}
-	return buf.String()
+	msg.Subject = "[TEST] " + msg.Subject
+	return msg
 }
-
-var confirmOrgTmpl = template.Must(template.New("confirm-org").Parse(
-	`{{.Tf "email_greeting" .OrganizerName}}
-
-{{.T "email_confirmed_lead"}}
-
-{{.T "email_label_event"}}:    {{.EventTypeName}}
-{{.T "email_label_with"}}:     {{.HostName}}
-{{.T "email_label_start"}}:    {{.StartFmt}}
-{{.T "email_label_end"}}:      {{.EndFmt}}{{if .LocationValue}}
-{{.T "email_label_location"}}: {{.LocationValue}}{{end}}
-
-{{.T "email_add_to_calendar"}}
-  {{.T "email_calendar_google"}}:  {{.GoogleCalURL}}
-  {{.T "email_calendar_outlook"}}: {{.OutlookCalURL}}
-
-{{.Tf "email_booking_reference" .BookingID}}
-{{with .Notice}}
-{{.}}
-{{end}}{{if .ManageURL}}
-{{.T "email_manage_link_intro"}}
-{{.ManageURL}}
-{{end}}{{if .CustomNote}}
----
-{{.CustomNote}}
-{{end}}
-— {{.Brand}}
-`))
-
-var confirmHostTmpl = template.Must(template.New("confirm-host").Parse(
-	`Hi {{.HostName}},
-
-You have a new booking.
-
-Event:    {{.EventTypeName}}
-With:     {{.OrganizerName}} <{{.OrganizerEmail}}>
-Start:    {{.StartFmt}}
-End:      {{.EndFmt}}{{if .LocationValue}}
-Location: {{.LocationValue}}{{end}}
-
-Booking reference: {{.BookingID}}
-
-— Calnode
-`))
-
-var cancelOrgTmpl = template.Must(template.New("cancel-org").Parse(
-	`{{.Tf "email_greeting" .OrganizerName}}
-
-{{.T "email_cancelled_lead"}}
-
-{{.T "email_label_event"}}:  {{.EventTypeName}}
-{{.T "email_label_with"}}:   {{.HostName}}
-{{.T "email_label_start"}}:  {{.StartFmt}}
-{{.T "email_label_end"}}:    {{.EndFmt}}{{if .CancellationReason}}
-{{.T "email_label_reason"}}: {{.CancellationReason}}{{end}}
-
-{{.T "email_rebook_intro"}}
-{{.BaseURL}}/book/{{.EventTypeSlug}}
-{{if .CustomNote}}
----
-{{.CustomNote}}
-{{end}}
-— {{.Brand}}
-`))
-
-var cancelHostTmpl = template.Must(template.New("cancel-host").Parse(
-	`Hi {{.HostName}},
-
-A booking has been cancelled.
-
-Event:    {{.EventTypeName}}
-With:     {{.OrganizerName}} <{{.OrganizerEmail}}>
-Start:    {{.StartFmt}}
-End:      {{.EndFmt}}{{if .CancellationReason}}
-Reason:   {{.CancellationReason}}{{end}}
-
-Booking reference: {{.BookingID}}
-
-— Calnode
-`))
-
-var rescheduleOrgTmpl = template.Must(template.New("reschedule-org").Parse(
-	`{{.Tf "email_greeting" .OrganizerName}}
-
-{{.T "email_rescheduled_lead"}}
-
-{{.T "email_label_event"}}:    {{.EventTypeName}}
-{{.T "email_label_with"}}:     {{.HostName}}
-{{.T "email_label_was"}}:      {{.PreviousStartFmt}}
-{{.T "email_label_now"}}:      {{.StartFmt}}
-{{.T "email_label_end"}}:      {{.EndFmt}}{{if .LocationValue}}
-{{.T "email_label_location"}}: {{.LocationValue}}{{end}}
-
-{{.T "email_add_to_calendar_updated"}}
-  {{.T "email_calendar_google"}}:  {{.GoogleCalURL}}
-  {{.T "email_calendar_outlook"}}: {{.OutlookCalURL}}
-
-{{.Tf "email_booking_reference" .BookingID}}
-{{with .Notice}}
-{{.}}
-{{end}}{{if .ManageURL}}
-{{.T "email_manage_link_intro_reschedule"}}
-{{.ManageURL}}
-{{end}}{{if .CustomNote}}
----
-{{.CustomNote}}
-{{end}}
-— {{.Brand}}
-`))
-
-var rescheduleHostTmpl = template.Must(template.New("reschedule-host").Parse(
-	`Hi {{.HostName}},
-
-A booking has been rescheduled.
-
-Event:    {{.EventTypeName}}
-With:     {{.OrganizerName}} <{{.OrganizerEmail}}>
-Was:      {{.PreviousStartFmt}}
-Now:      {{.StartFmt}}
-End:      {{.EndFmt}}{{if .LocationValue}}
-Location: {{.LocationValue}}{{end}}
-
-Booking reference: {{.BookingID}}
-
-— Calnode
-`))
-
-var reminderOrgTmpl = template.Must(template.New("reminder-org").Parse(
-	`{{.Tf "email_greeting" .OrganizerName}}
-
-{{.T "email_reminder_lead"}}
-
-{{.T "email_label_event"}}:    {{.EventTypeName}}
-{{.T "email_label_with"}}:     {{.HostName}}
-{{.T "email_label_start"}}:    {{.StartFmt}}
-{{.T "email_label_end"}}:      {{.EndFmt}}{{if .LocationValue}}
-{{.T "email_label_location"}}: {{.LocationValue}}{{end}}
-
-{{.T "email_add_to_calendar"}}
-  {{.T "email_calendar_google"}}:  {{.GoogleCalURL}}
-  {{.T "email_calendar_outlook"}}: {{.OutlookCalURL}}
-
-{{.Tf "email_booking_reference" .BookingID}}
-{{if .ManageURL}}
-{{.T "email_manage_link_intro"}}
-{{.ManageURL}}
-{{end}}{{if .CustomNote}}
----
-{{.CustomNote}}
-{{end}}
-— {{.Brand}}
-`))

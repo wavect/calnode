@@ -8,112 +8,239 @@ import (
 	"strings"
 	"text/template"
 	"time"
+
+	"github.com/calnode/calnode/internal/i18n"
 )
 
-// Appointment reminders are service messages. They deliberately do not
-// include the event's free-form subject, notes or recording disclosures.
-type appointmentCopy struct {
-	Subject, Preparation, Join, Manage, Phone, Missing string
-}
-
-var appointmentText = map[string]appointmentCopy{
-	"en": {
-		"Automated reminder", "Bring the main question you’d like us to answer.",
-		"Join meeting", "Reschedule or cancel", "We’ll call you at the number you provided.",
-		"Please check your invitation for access details. If they’re missing, contact the organizer.",
-	},
-	"de": {
-		"Automatische Terminerinnerung", "Überlege dir, welche Frage wir zuerst klären sollen.",
-		"Am Termin teilnehmen", "Termin verschieben oder absagen", "Wir rufen dich unter der angegebenen Nummer an.",
-		"Die Zugangsdaten findest du in der Einladung. Falls sie fehlen, kontaktiere bitte die einladende Person.",
-	},
-	"es": {
-		"Recordatorio automático", "Piensa en la pregunta principal que te gustaría resolver.",
-		"Unirse a la reunión", "Cambiar la fecha o cancelar", "Te llamaremos al número que indicaste.",
-		"Consulta los datos de acceso en la invitación. Si faltan, contacta con quien organizó la reunión.",
-	},
-	"zh": {
-		"自动会议提醒", "请想一想你最希望解决的问题。",
-		"加入会议", "改期或取消", "我们会拨打你提供的电话号码。",
-		"请查看邀请中的参会信息。如有缺失，请联系会议组织者。",
-	},
-}
-
+// Every transport starts with the same recipient-specific text and HTML.
+// The SMTP renderer may later add the local logo and eligible references.
 type appointmentData struct {
 	BookingData
-	appointmentCopy
-	Language, When, JoinURL, Access string
+	Automatic                                                  string
+	InlineBrand                                                bool
+	References                                                 *referenceView
+	Headline, Preview, When, Zone, Previous, WithName, Contact string
+	Access, Action, ActionURL, Preparation, Calendar, Manage   string
 }
 
-func (d appointmentData) LocaleCode() string { return d.Language }
-
-var appointmentPlain = template.Must(template.New("appointment").Parse(`{{.Brand}} · {{.Subject}}
-
-{{.EventTypeName}} · {{.HostName}}
-{{.When}}
-
-{{if .JoinURL}}{{.Join}}
-{{.JoinURL}}{{else}}{{.Access}}{{end}}
-{{if .Preparation}}
-{{.Preparation}}
-{{end}}{{if .ManageURL}}
-{{.Manage}}
-{{.ManageURL}}
-{{end}}`))
-
-var appointmentHTML = content(`{{define "content"}}
-<p style="color:#52525b;margin:0 0 12px">{{.Brand}} · {{.Subject}}</p>
-<strong>{{.EventTypeName}} · {{.HostName}}</strong>
-<p>{{.When}}</p>
-{{if .JoinURL}}<a href="{{.JoinURL}}" style="display:block;text-align:center;background:#18181b;color:white;padding:12px;border-radius:8px">{{.Join}}</a>{{else}}<p>{{.Access}}</p>{{end}}
-{{if .Preparation}}<p>{{.Preparation}}</p>{{end}}
-{{if .ManageURL}}<p><a href="{{.ManageURL}}">{{.Manage}}</a></p>{{end}}
-{{end}}`)
-
-// SendAppointmentReminder uses the native branded layout and mail transport.
-func SendAppointmentReminder(ctx context.Context, m Mailer, d BookingData, lang, locationType string, hours int) error {
-	wording, ok := appointmentText[lang]
-	if !ok {
-		lang = "en"
-		wording = appointmentText[lang]
+func (d BookingData) operatorLocale() *i18n.Locale {
+	if d.Design != nil && d.Design.OperatorLanguage == "de" {
+		return i18n.Get("de")
 	}
-	a := appointmentData{BookingData: d, appointmentCopy: wording, Language: lang, Access: wording.Missing}
-	if hours != 24 {
-		a.Preparation = ""
+	return i18n.Default()
+}
+
+func mailDate(d BookingData, t time.Time) string {
+	switch d.LocaleCode() {
+	case "de":
+		month := [...]string{"", "Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez."}
+		day := [...]string{"So.", "Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa."}
+		return fmt.Sprintf("%s, %d. %s %d, %s", day[t.Weekday()], t.Day(), month[t.Month()], t.Year(), t.Format("15:04"))
+	case "zh":
+		return t.Format("2006年1月2日 15:04")
 	}
+	return d.locale().FormatDateTime(t)
+}
+
+func mailZone(d BookingData) *time.Location {
 	zone, err := time.LoadLocation(d.OrganizerTimezone)
 	if err != nil || zone == time.Local {
-		zone = time.UTC
+		return time.UTC
 	}
-	start, end := d.StartAt.In(zone), d.EndAt.In(zone)
-	date := d.locale().FormatDateTime(start)
-	finish := d.locale().FormatTimeOfDay(end)
-	if lang == "zh" {
-		date = start.Format("2006年1月2日 15:04")
-		finish = end.Format("15:04")
-	}
-	if start.YearDay() != end.YearDay() || start.Format("-07:00") != end.Format("-07:00") {
-		finish = d.locale().FormatDateTime(end)
-		if lang == "zh" {
-			finish = end.Format("2006年1月2日 15:04")
-		}
-		a.When = fmt.Sprintf("%s UTC%s – %s UTC%s (%s)", date, start.Format("-07:00"), finish, end.Format("-07:00"), zone.String())
-	} else {
-		a.When = fmt.Sprintf("%s – %s (%s, UTC%s)", date, finish, zone.String(), start.Format("-07:00"))
-	}
-	if locationType == "phone" && strings.HasPrefix(d.LocationValue, "tel:") {
-		a.Access = a.Phone
-	} else if (locationType == "in_person" || locationType == "phone") && d.LocationValue != "" {
-		a.Access = d.LocationValue
-	} else if u, err := url.Parse(d.LocationValue); err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && !strings.ContainsAny(d.LocationValue, " <>\"") {
-		a.JoinURL = d.LocationValue
-	}
-	var plain, html bytes.Buffer
-	if err := appointmentPlain.Execute(&plain, a); err != nil {
-		return err
-	}
-	if err := appointmentHTML.ExecuteTemplate(&html, "layout", a); err != nil {
-		return err
-	}
-	return m.Send(ctx, Message{To: []string{d.OrganizerEmail}, Subject: a.Subject + " · " + d.EventTypeName + " · " + date, Text: plain.String(), HTML: html.String()})
+	return zone
 }
+
+// Include both offsets and both dates when a DST transition or midnight
+// makes a single local range ambiguous.
+func appointmentTime(d BookingData) (string, string, string) {
+	zone := mailZone(d)
+	start, end := d.StartAt.In(zone), d.EndAt.In(zone)
+	date := mailDate(d, start)
+	finish := d.locale().FormatTimeOfDay(end)
+	label := zone.String()
+	if d.LocaleCode() == "de" && label == "Europe/Vienna" {
+		label = "Wien"
+	}
+	if start.Year() != end.Year() || start.YearDay() != end.YearDay() || start.Format("-07:00") != end.Format("-07:00") {
+		return date, fmt.Sprintf("%s UTC%s – %s UTC%s", date, start.Format("-07:00"), mailDate(d, end), end.Format("-07:00")), label
+	}
+	when := date + " – " + finish
+	if d.LocaleCode() == "de" {
+		when = date + "–" + finish + " Uhr"
+	}
+	offset := "UTC" + start.Format("-07:00")
+	if label == "UTC" {
+		return date, when, offset
+	}
+	return date, when, label + " · " + offset
+}
+
+func (a appointmentData) WithLine() string {
+	if a.WithName == "" {
+		return ""
+	}
+	if a.LocaleCode() == "de" {
+		return "Mit " + a.WithName
+	}
+	return a.T("email_label_with") + ": " + a.WithName
+}
+
+func (a *appointmentData) access(c appointmentCopy, locationType string, host bool) {
+	value := a.LocationValue
+	if strings.HasPrefix(value, "tel:") {
+		if host {
+			a.Access = strings.TrimPrefix(value, "tel:")
+		} else {
+			a.Access = c.Phone
+		}
+	} else if (locationType == "in_person" || locationType == "phone") && value != "" {
+		a.Access = value
+	} else if u, err := url.Parse(value); err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && !strings.ContainsAny(value, " <>\"") {
+		a.ActionURL, a.Action = value, c.Join
+	} else if locationType == "" && value != "" && !strings.Contains(value, "://") && !strings.ContainsAny(value, "<>") && !strings.HasPrefix(strings.ToLower(value), "javascript:") {
+		a.Access = value
+	} else if !host {
+		a.Access = c.Missing
+	}
+}
+
+func bookingMessage(kind string, d BookingData, host bool) Message {
+	to := d.OrganizerEmail
+	if host {
+		to = d.HostEmail
+		d.Locale = d.operatorLocale()
+		d.CustomNote, d.SubjectOverride, d.ManageURL = "", "", ""
+		d.Notice = nil
+		if kind == "confirmation" && d.PrivateHostURL != "" {
+			d.LocationValue = d.PrivateHostURL
+		}
+	}
+	c := mailCopy(d.LocaleCode())
+	a := appointmentData{BookingData: d, WithName: d.HostName}
+	a.Preview, a.When, a.Zone = appointmentTime(d)
+	if host {
+		a.WithName, a.Contact = d.OrganizerName, d.OrganizerEmail
+	}
+	artworkKind := ""
+	switch kind {
+	case "confirmation":
+		a.Headline = c.Confirmed
+		if host {
+			a.Headline = "New booking"
+			if d.LocaleCode() == "de" {
+				a.Headline = "Neue Buchung"
+			}
+			if d.Reassigned {
+				a.Headline = "Booking assigned to you"
+				if d.LocaleCode() == "de" {
+					a.Headline = "Du übernimmst diesen Termin"
+				}
+			}
+		} else if d.Reassigned {
+			a.Headline = c.Reassigned
+		} else {
+			artworkKind = kind
+		}
+	case "reschedule":
+		a.Headline = c.Moved
+		if !d.PreviousStartAt.IsZero() {
+			old := d.PreviousStartAt.In(mailZone(d))
+			a.Previous = mailDate(d, old) + " UTC" + old.Format("-07:00")
+		}
+	case "reminder":
+		a.Headline = c.Reminder
+		a.Notice = nil
+	case "cancellation":
+		a.Headline = c.Cancelled
+		a.Notice = nil
+		a.ManageURL = ""
+		if u, err := url.Parse(d.BaseURL); !host && err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" && u.User == nil && d.EventTypeSlug != "" {
+			a.ActionURL = strings.TrimRight(d.BaseURL, "/") + "/book/" + url.PathEscape(d.EventTypeSlug)
+			a.Action = d.T("email_rebook_button")
+		}
+	default:
+		return Message{}
+	}
+	if kind != "cancellation" {
+		a.CancellationReason = ""
+		a.access(c, "", host)
+		if !host {
+			a.Calendar = c.Calendar
+		}
+		if !d.HideManageLink && d.ManageURL != "" {
+			a.Manage = c.Manage
+		}
+	}
+	return a.message(to, d.subjectOr(a.Headline), artworkKind)
+}
+
+// SendAppointmentReminder deliberately excludes custom subjects and notes,
+// recording notices and calendar actions from both service reminders.
+func SendAppointmentReminder(ctx context.Context, m Mailer, d BookingData, lang, locationType string, hours int) error {
+	artworkKind := fmt.Sprintf("%dh", hours)
+	if d.Locale == nil || d.Locale.Code != lang {
+		artworkKind = ""
+	}
+	d.Locale = i18n.Get(lang)
+	c := mailCopy(d.LocaleCode())
+	d.Notice = nil
+	d.CustomNote, d.BookingID, d.CancellationReason = "", "", ""
+	a := appointmentData{BookingData: d, Headline: c.Hour, WithName: d.HostName, Automatic: c.Automatic}
+	if hours == 24 {
+		a.Headline, a.Preparation = c.Day, c.Preparation
+	}
+	a.Preview, a.When, a.Zone = appointmentTime(d)
+	a.access(c, locationType, false)
+	if d.ManageURL != "" && !d.HideManageLink {
+		a.Manage = c.Manage
+	}
+	return m.Send(ctx, a.message(d.OrganizerEmail, a.Headline, artworkKind))
+}
+
+func (a appointmentData) message(to, subject, kind string) Message {
+	var plain, html bytes.Buffer
+	msg := Message{To: []string{to}, Subject: subject}
+	if err := appointmentPlain.Execute(&plain, a); err != nil {
+		msg.Text = "(template render error: " + err.Error() + ")"
+		return msg
+	}
+	msg.Text = plain.String()
+	if err := appointmentHTML.ExecuteTemplate(&html, "layout", a); err == nil {
+		msg.HTML = html.String()
+		msg.artwork = &artwork{a, kind, appointmentHTML}
+	}
+	return msg
+}
+
+var appointmentPlain = template.Must(template.New("appointment").Parse(`{{.Headline}}
+{{.When}}
+{{.Zone}}
+{{.EventTypeName}}{{if .WithName}}
+{{.WithLine}}{{end}}{{if .Contact}}
+{{.Contact}}{{end}}{{if .Previous}}
+{{.T "email_label_was"}}: {{.Previous}}{{end}}
+{{if .CancellationReason}}
+{{.T "email_label_reason"}}: {{.CancellationReason}}
+{{end}}{{if .Access}}
+{{.Access}}
+{{end}}{{if .ActionURL}}
+{{.Action}}
+{{.ActionURL}}
+{{end}}{{if .Preparation}}
+{{.Preparation}}
+{{end}}{{if .CustomNote}}
+{{.CustomNote}}
+{{end}}{{if .Manage}}
+{{.Manage}}
+{{.ManageURL}}
+{{end}}{{if .Calendar}}
+{{.Calendar}}
+{{.T "email_calendar_google"}}: {{.GoogleCalURL}}
+{{.T "email_calendar_outlook"}}: {{.OutlookCalURL}}
+{{end}}{{with .Notice}}
+{{.}}
+{{end}}{{if .BookingID}}
+{{.Tf "email_booking_reference" .BookingID}}
+{{end}}
+{{if .Automatic}}{{.Automatic}} · {{end}}{{.Brand}}
+`))

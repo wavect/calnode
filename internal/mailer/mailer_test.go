@@ -81,11 +81,11 @@ func TestSendConfirmation_organizerEmail(t *testing.T) {
 	if len(org.To) != 1 || org.To[0] != d.OrganizerEmail {
 		t.Errorf("organizer To = %v; want [%s]", org.To, d.OrganizerEmail)
 	}
-	if !strings.Contains(org.Subject, d.EventTypeName) {
-		t.Errorf("organizer Subject %q missing event type name", org.Subject)
+	if strings.Contains(org.Subject, d.EventTypeName) || strings.Contains(org.Subject, d.OrganizerName) {
+		t.Errorf("organizer Subject %q contains meeting details", org.Subject)
 	}
-	if !strings.Contains(org.Text, d.OrganizerName) {
-		t.Errorf("organizer body missing organizer name")
+	if !strings.Contains(org.Text, d.EventTypeName) {
+		t.Errorf("organizer body missing event name")
 	}
 	if !strings.Contains(org.Text, d.BookingID) {
 		t.Errorf("organizer body missing booking ID")
@@ -104,8 +104,8 @@ func TestSendConfirmation_hostEmail(t *testing.T) {
 	if len(host.To) != 1 || host.To[0] != d.HostEmail {
 		t.Errorf("host To = %v; want [%s]", host.To, d.HostEmail)
 	}
-	if !strings.Contains(host.Subject, d.OrganizerName) {
-		t.Errorf("host Subject %q missing organizer name", host.Subject)
+	if strings.Contains(host.Subject, d.OrganizerName) || !strings.Contains(host.Text, d.OrganizerName) {
+		t.Errorf("host subject %q should keep attendee details in the body", host.Subject)
 	}
 	if !strings.Contains(host.Text, d.OrganizerEmail) {
 		t.Errorf("host body missing organizer email")

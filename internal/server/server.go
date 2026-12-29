@@ -87,6 +87,27 @@ func BuildHandler(ctx context.Context, cfg *config.Config, db *sql.DB, logger *s
 	h := handler.New(db, logger)
 	appointmentIDs := appointmentReminderIDs(ctx, cfg, db, logger)
 	h.SetAppointmentReminders(appointmentIDs)
+	if !cfg.DemoMode {
+		if cfg.AppointmentMailFile != "" {
+			design, err := mailer.LoadAppointmentDesign(cfg.AppointmentMailFile)
+			h.AppointmentDesign = design
+			if err != nil {
+				logger.Warn("optional appointment content incomplete or disabled; check APPOINTMENT_MAIL_FILE")
+			}
+		}
+		if cfg.AppointmentReferenceDB != "" {
+			if h.AppointmentDesign == nil {
+				h.AppointmentDesign = &mailer.AppointmentDesign{}
+			}
+			origin := cfg.PublicBaseURL
+			if origin == "" {
+				origin = cfg.BaseURL
+			}
+			if !h.AppointmentDesign.SetReferenceStore(cfg.AppointmentReferenceDB, origin) {
+				logger.Warn("appointment references disabled; check permission database path and public origin")
+			}
+		}
+	}
 	if !cfg.DemoMode && cfg.BookingReceiptFile != "" {
 		if err := h.LoadReceiptFile(cfg.BookingReceiptFile); err != nil {
 			logger.Warn("optional booking receipt panel disabled; check BOOKING_RECEIPT_FILE")
@@ -198,7 +219,7 @@ func BuildHandler(ctx context.Context, cfg *config.Config, db *sql.DB, logger *s
 		if publicURL == "" {
 			publicURL = cfg.BaseURL
 		}
-		wrk := worker.New(db, whs, logger, worker.WithMailer(live), worker.WithPublicURL(publicURL), worker.WithAppointmentReminders(appointmentIDs))
+		wrk := worker.New(db, whs, logger, worker.WithMailer(live), worker.WithPublicURL(publicURL), worker.WithAppointmentReminders(appointmentIDs), worker.WithAppointmentDesign(h.AppointmentDesign))
 		// Notetaker jobs live in the handler package (they need LLM/S3/encKey).
 		wrk.RegisterHandler("notetaker.transcribe", h.JobNotetakerTranscribe)
 		wrk.RegisterHandler("notetaker.summarize", h.JobNotetakerSummarize)
@@ -354,6 +375,7 @@ func New(ctx context.Context, cfg *config.Config, db *sql.DB, logger *slog.Logge
 		}
 	}
 	mux := http.NewServeMux()
+	h.AppointmentDesign.RegisterReferenceStop(mux)
 
 	// Ops
 	mux.HandleFunc("GET /healthz", h.Healthz)

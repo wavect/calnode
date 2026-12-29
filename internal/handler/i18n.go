@@ -53,7 +53,7 @@ func (h *Handler) persistLangOverride(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, &http.Cookie{ // #nosec G124 -- HttpOnly/SameSite/Secure are all set; Secure is h.secureCookie (dynamic on BASE_URL scheme), which gosec's static check can't verify
-		Name: langCookie, Value: code, Path: "/",
+		Name: langCookie, Value: i18n.Get(code).Code, Path: "/",
 		MaxAge: 365 * 24 * 60 * 60, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: h.secureCookie,
 	})
 }

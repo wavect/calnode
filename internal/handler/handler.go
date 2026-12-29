@@ -24,6 +24,7 @@ import (
 type Handler struct {
 	receipts             *receiptPack
 	appointmentReminders map[string]bool
+	AppointmentDesign    *mailer.AppointmentDesign
 
 	handoff           handoff.Config
 	db                *sql.DB

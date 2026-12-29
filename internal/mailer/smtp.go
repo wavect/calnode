@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"mime"
+	"mime/quotedprintable"
 	"net"
 	"net/mail"
 	"net/smtp"
@@ -138,8 +139,8 @@ func (s *SMTP) authForMethods(methods string) (smtp.Auth, error) {
 
 func (s *SMTP) Send(ctx context.Context, msg Message) error {
 	addr := net.JoinHostPort(s.connectHost, s.connectPort)
-	// Built before anything is dialed, so an unusable recipient costs no connection.
-	raw, err := s.buildRaw(msg)
+	// Reject unusable recipients before dialing, without issuing reference links.
+	_, err := recipientHeaders(msg.To)
 	if err != nil {
 		return err
 	}
@@ -221,6 +222,16 @@ func (s *SMTP) Send(ctx context.Context, msg Message) error {
 	if err != nil {
 		return fmt.Errorf("mailer: DATA: %w", err)
 	}
+	// A grant may expire or be withdrawn while the relay negotiates TLS,
+	// authenticates, or accepts the envelope. Check it at serialization time.
+	// On failure close the connection without a DATA terminator.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	raw, err := s.buildRaw(msg)
+	if err != nil {
+		return err
+	}
 	if _, err := wc.Write(raw); err != nil {
 		wc.Close() // #nosec G104 -- already returning a more specific error; nothing actionable on close error
 		return fmt.Errorf("mailer: write body: %w", err)
@@ -290,7 +301,30 @@ func messageIDDomainOK(d string) bool {
 	return true
 }
 
+func recipientHeaders(recipients []string) ([]string, error) {
+	// Validate and normalise To addresses so the To: header line is properly quoted.
+	// An address that does not parse is REFUSED rather than passed through: writing one
+	// verbatim is what would let a CR/LF inside it close the To: line and start a header
+	// of the attacker's choosing. net/smtp's Rcpt happens to reject CR/LF too, but that
+	// is one call away in the standard library and protects only this transport, so the
+	// guarantee is made here, where the header is actually assembled.
+	if len(recipients) == 0 {
+		return nil, fmt.Errorf("%w: message has no recipient", ErrInvalidRecipient)
+	}
+	toFormatted := make([]string, 0, len(recipients))
+	for i, addr := range recipients {
+		a, err := mail.ParseAddress(addr)
+		if err != nil {
+			return nil, fmt.Errorf("%w: recipient %d", ErrInvalidRecipient, i)
+		}
+		toFormatted = append(toFormatted, a.String())
+	}
+
+	return toFormatted, nil
+}
+
 func (s *SMTP) buildRaw(msg Message) ([]byte, error) {
+	msg.artwork.decorate(&msg)
 	from := mail.Address{Name: s.fromName, Address: s.from}
 
 	// mime.QEncoding.Encode returns the string unchanged when it is pure ASCII
@@ -300,22 +334,9 @@ func (s *SMTP) buildRaw(msg Message) ([]byte, error) {
 	// and satisfying RFC 2047 at the same time.
 	subject := mime.QEncoding.Encode("utf-8", msg.Subject)
 
-	// Validate and normalise To addresses so the To: header line is properly quoted.
-	// An address that does not parse is REFUSED rather than passed through: writing one
-	// verbatim is what would let a CR/LF inside it close the To: line and start a header
-	// of the attacker's choosing. net/smtp's Rcpt happens to reject CR/LF too, but that
-	// is one call away in the standard library and protects only this transport, so the
-	// guarantee is made here, where the header is actually assembled.
-	if len(msg.To) == 0 {
-		return nil, fmt.Errorf("%w: message has no recipient", ErrInvalidRecipient)
-	}
-	toFormatted := make([]string, 0, len(msg.To))
-	for i, addr := range msg.To {
-		a, err := mail.ParseAddress(addr)
-		if err != nil {
-			return nil, fmt.Errorf("%w: recipient %d", ErrInvalidRecipient, i)
-		}
-		toFormatted = append(toFormatted, a.String())
+	toFormatted, err := recipientHeaders(msg.To)
+	if err != nil {
+		return nil, err
 	}
 
 	var buf bytes.Buffer
@@ -329,6 +350,9 @@ func (s *SMTP) buildRaw(msg Message) ([]byte, error) {
 	fmt.Fprintf(&buf, "Subject: %s\r\n", subject)
 	fmt.Fprintf(&buf, "MIME-Version: 1.0\r\n")
 
+	if msg.unsubscribe != "" {
+		fmt.Fprintf(&buf, "List-Unsubscribe: <%s>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n", msg.unsubscribe)
+	}
 	hasHTML := msg.HTML != ""
 	hasAtt := len(msg.Attachments) > 0
 
@@ -359,6 +383,11 @@ func (s *SMTP) buildRaw(msg Message) ([]byte, error) {
 		b.WriteString(msg.Text)
 		b.WriteString("\r\n")
 		fmt.Fprintf(b, "--%s\r\n", alt)
+		if len(msg.inline) > 0 {
+			writeRelated(b, msg)
+			fmt.Fprintf(b, "--%s--\r\n", alt)
+			return
+		}
 		b.WriteString("Content-Type: text/html; charset=utf-8\r\n")
 		b.WriteString("Content-Transfer-Encoding: 8bit\r\n\r\n")
 		b.WriteString(msg.HTML)
@@ -403,4 +432,24 @@ func base64Wrap(b []byte) string {
 	}
 	sb.WriteString(enc)
 	return sb.String()
+}
+
+// Keep the calendar outside the related group and the text alternative first.
+func writeRelated(b *bytes.Buffer, msg Message) {
+	boundary := "related-" + uid.New()
+	fmt.Fprintf(b, "Content-Type: multipart/related; type=\"text/html\"; boundary=%q\r\n\r\n--%s\r\n", boundary, boundary)
+	b.WriteString("Content-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n")
+	w := quotedprintable.NewWriter(b)
+	_, _ = w.Write([]byte(msg.HTML))
+	_ = w.Close()
+	for _, im := range msg.inline {
+		fmt.Fprintf(b, "\r\n--%s\r\nContent-Type: image/png\r\nContent-Disposition: inline\r\nContent-ID: <%s>\r\nContent-Transfer-Encoding: base64\r\n\r\n", boundary, im.id)
+		data := base64.StdEncoding.EncodeToString(im.data)
+		for len(data) > 76 {
+			b.WriteString(data[:76] + "\r\n")
+			data = data[76:]
+		}
+		b.WriteString(data)
+	}
+	fmt.Fprintf(b, "\r\n--%s--\r\n", boundary)
 }

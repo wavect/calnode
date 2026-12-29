@@ -281,3 +281,27 @@ func TestHandoffNoTrackingOnPrivateSurfaces(t *testing.T) {
 		}
 	}
 }
+
+func TestHostedChineseLanguage(t *testing.T) {
+	h, db, key, _ := setupWorkspaceWithDB(t)
+	slug, id := seedEventTypeHTTP(t, h, key)
+	if _, err := db.Exec("UPDATE event_types SET location_type='google_meet' WHERE id=?", id); err != nil {
+		t.Fatal(err)
+	}
+	h.SetHandoff(handoff.Config{Version: "example-v2", Operator: "Example", ToolName: "Test", Events: map[string]string{id: "intro"}, PrivacyZH: "https://example.invalid/zh/privacy/"})
+	for _, lang := range []string{"zh", "zh-CN", "zh-Hans", ""} {
+		req := httptest.NewRequest("GET", "/book/"+slug+"?lang="+lang, nil)
+		req.SetPathValue("slug", slug)
+		req.Header.Set("Accept-Language", "de")
+		if lang == "" {
+			req.Header.Set("Accept-Language", "zh-CN, en;q=0.5")
+		}
+		res := httptest.NewRecorder()
+		h.BookPage(res, req)
+		for _, want := range []string{`<html lang="zh">`, `data-lang="zh"`, "https://example.invalid/zh/privacy/", "姓名", "电子邮箱", "确认预约", "预约已确认", "language: LOCALE"} {
+			if !strings.Contains(res.Body.String(), want) {
+				t.Errorf("lang %q missing %q", lang, want)
+			}
+		}
+	}
+}

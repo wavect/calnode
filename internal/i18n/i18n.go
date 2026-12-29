@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log"
 	"sort"
+	"strings"
 
 	"golang.org/x/text/language"
 	"golang.org/x/text/language/display"
@@ -130,8 +131,15 @@ func offeredToVisitors(l *Locale) bool { return Coverage(l) >= MinCoverage }
 // Default returns the fallback (English) locale.
 func Default() *Locale { return locales[DefaultCode] }
 
-// Get returns the locale for an exact code (e.g. "es"), or nil if unsupported.
-func Get(code string) *Locale { return locales[code] }
+// Get accepts the Simplified Chinese region/script aliases used by
+// clients, and otherwise requires an exact catalogue code.
+func Get(code string) *Locale {
+	switch strings.ToLower(code) {
+	case "zh", "zh-cn", "zh-hans", "zh-hans-cn":
+		return locales["zh"]
+	}
+	return locales[code]
+}
 
 // LocaleOption is one entry in a language switcher: a code to pass back (?lang=es) and
 // its name in its OWN language (a switcher always shows each option in the language it

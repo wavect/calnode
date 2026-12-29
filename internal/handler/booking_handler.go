@@ -840,6 +840,11 @@ func (h *Handler) CreateBooking(w http.ResponseWriter, r *http.Request) {
 	// malformed-request messages ("start_at must be RFC3339") stay English, since those
 	// are reachable only by a broken client and read as API diagnostics, not UI copy.
 	loc := i18n.Resolve("", req.Language)
+	// The booking API may use a Simplified Chinese regional alias. Normalize
+	// it before validating the notice language or selecting a mail template.
+	if loc.Code == "zh" && i18n.Get(req.Language) != nil {
+		req.Language = loc.Code
+	}
 
 	if req.EventTypeSlug == "" || req.StartAt == "" || req.Name == "" || req.Email == "" {
 		h.writeError(w, http.StatusBadRequest, "event_type_slug, start_at, name, and email are required")
@@ -1439,6 +1444,9 @@ func (h *Handler) dispatchBookingConfirmation(b *booking.Booking, in bookingConf
 		Locale:            i18n.BookingLocale(in.OrganizerLocale),
 	}
 	h.applyBranding(ctx, &bData)
+	if h.appointmentReminders[b.EventTypeID] {
+		bData.Design = h.AppointmentDesign
+	}
 	// Every assigned host attends (Group books several; round-robin/Normal one).
 	hosts, err := h.assignedHosts(ctx, b.ID)
 	if err != nil || len(hosts) == 0 {
@@ -2142,6 +2150,9 @@ func (h *Handler) loadHostIntoData(ctx context.Context, hostID string, d *mailer
 func (h *Handler) loadCancellationData(ctx context.Context, b *booking.Booking) (mailer.BookingData, error) {
 	var d mailer.BookingData
 	d.BookingID = b.ID
+	if h.appointmentReminders[b.EventTypeID] {
+		d.Design = h.AppointmentDesign
+	}
 	d.StartAt = b.StartAt
 	d.EndAt = b.EndAt
 	d.LocationValue = b.LocationValue

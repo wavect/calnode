@@ -637,21 +637,13 @@ func (h *Handler) BookPage(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func receiptLanguage(r *http.Request, resolved string) string {
-	if r.URL.Query().Get("lang") == "zh" {
-		return "zh"
-	}
+func receiptLanguage(_ *http.Request, resolved string) string {
 	return resolved
 }
 
-// A headless client may explicitly request Chinese even though the full
-// calendar currently has no Chinese translation. Other languages fall back
-// to the same English notice that the invitations use.
-func offerLanguage(r *http.Request, resolved string) string {
-	if r.URL.Query().Get("lang") == "zh" {
-		return "zh"
-	}
-	if resolved == "de" || resolved == "es" {
+func offerLanguage(_ *http.Request, resolved string) string {
+	switch resolved {
+	case "de", "es", "zh":
 		return resolved
 	}
 	return "en"

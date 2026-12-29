@@ -11,6 +11,9 @@ type Attachment struct {
 
 // Message is an outbound email.
 type Message struct {
+	artwork     *artwork
+	inline      []inlineImage
+	unsubscribe string
 	To          []string
 	Subject     string
 	Text        string // plain-text body (always set; used as the fallback alternative)

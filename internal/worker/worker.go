@@ -31,6 +31,7 @@ const webhookDeliveryRetention = 30 * 24 * time.Hour
 // Worker polls the jobs table and processes pending jobs (webhooks, reminders).
 type Worker struct {
 	appointmentReminders map[string]bool
+	appointmentDesign    *mailer.AppointmentDesign
 
 	db         *sql.DB
 	svc        *webhook.Service
@@ -52,6 +53,10 @@ func (w *Worker) RegisterHandler(typ string, fn func(context.Context, string) er
 // WithHTTPClient overrides the default SSRF-safe HTTP client. Intended for testing only.
 func WithHTTPClient(c *http.Client) func(*Worker) {
 	return func(w *Worker) { w.httpClient = c }
+}
+
+func WithAppointmentDesign(d *mailer.AppointmentDesign) func(*Worker) {
+	return func(w *Worker) { w.appointmentDesign = d }
 }
 
 // WithAppointmentReminders authorizes the appointment profile for these IDs.
@@ -406,13 +411,16 @@ func (w *Worker) sendReminder(ctx context.Context, payload string) error {
    SELECT EXISTS(SELECT 1 FROM bookings b JOIN users u ON u.id=b.host_id
     JOIN booking_attendees a ON a.booking_id=b.id AND a.is_organizer=1
     WHERE b.id=? AND b.status='confirmed' AND b.start_at=? AND b.payment_status IN ('none','paid')
-     AND u.notify_reminder=1 AND a.email=? AND u.email=? AND b.updated_at=? AND b.location_value IS ?)`,
+     AND u.notify_reminder=1 AND u.archived_at IS NULL
+     AND (SELECT count(*) FROM booking_attendees WHERE booking_id=b.id AND is_organizer=1)=1
+     AND a.email=? AND u.email=? AND b.updated_at=? AND b.location_value IS ?)`,
 			p.BookingID, p.StartAt, d.OrganizerEmail, d.HostEmail, changedAt, locVal).Scan(&current); err != nil {
 			return err
 		}
 		if !current || ctx.Err() != nil || !p.Due(d.StartAt, time.Now()) {
 			return nil
 		}
+		d.Design = w.appointmentDesign
 		return mailer.SendAppointmentReminder(ctx, w.mailer, d, locale, locationType, p.HoursBefore)
 	}
 	if err := mailer.SendReminder(ctx, w.mailer, d); err != nil {
