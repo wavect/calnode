@@ -1,5 +1,28 @@
 // Shared by the hosted form and both widgets. A missing field is not an
 // unanswered question. Never derive a choice from a default or a hidden radio.
+// A restored checkbox is not a user decision. Remember only an actual
+// activation of this control and invalidate it on a silent autofill change.
+// This protects the UI, not the identity of the person using it.
+function bindCheckbox(field, offer, contact) {
+  if (!field || !offer?.notice_version?.endsWith('-v4')) return;
+  field.addEventListener('click', event => {
+    const box = event.target;
+    if (box.type !== 'checkbox' || box !== field.querySelector('input')) return;
+    if (!event.isTrusted) {
+      field.choiceCleared = true;
+      field.choiceMatches = undefined;
+      return;
+    }
+    const selected = box.checked;
+    const [name, email] = contact();
+    field.choiceCleared = false;
+    field.choiceMatches = input => {
+      const [currentName, currentEmail] = contact();
+      return input === box && input.checked === selected && name === currentName && email === currentEmail;
+    };
+  });
+}
+
 function visibleChoice(field, offer, phone) {
   function visible(element) {
     return element && !element.disabled && !element.hidden && element.isConnected &&
@@ -17,7 +40,7 @@ function visibleChoice(field, offer, phone) {
         text.textContent !== offer.label || link.textContent !== offer.privacy_label ||
         link.getAttribute('href') !== offer.privacy_url ||
         typeof offer.presentation_token !== 'string' || !/^[A-Za-z0-9_-]{75}$/.test(offer.presentation_token) ||
-        (!box.checked && field.choiceCleared)) return;
+        (field.choiceMatches ? !field.choiceMatches(box) : box.checked || field.choiceCleared)) return;
     return {notice_version:offer.notice_version, lang:offer.lang, accepted:box.checked ? true : null,
       presentation_token:offer.presentation_token};
   }
@@ -38,6 +61,7 @@ function visibleChoice(field, offer, phone) {
 // If identity changes after a choice, an automatic reset is not evidence
 // that the new booker deliberately left a displayed offer unanswered.
 function resetChoice(field) {
+  field.choiceMatches = undefined;
   field.querySelectorAll('input').forEach(radio => {
     if (radio.checked) field.choiceCleared = true;
     radio.checked = false;

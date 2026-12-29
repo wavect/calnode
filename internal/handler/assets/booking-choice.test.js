@@ -10,7 +10,7 @@ const element = {isConnected:true, getClientRects:()=>[{}]};
 const field = {...element, querySelector:()=>element,
   querySelectorAll:()=>['yes','no'].map(value=>({...element,value,closest:()=>element}))};
 const context = {getComputedStyle:()=>({visibility:'visible'}), crypto};
-const {visibleChoice,bookingRequest,resetChoice} = vm.runInNewContext(source + '\n({visibleChoice,bookingRequest,resetChoice})',context);
+const {visibleChoice,bookingRequest,resetChoice,bindCheckbox} = vm.runInNewContext(source + '\n({visibleChoice,bookingRequest,resetChoice,bindCheckbox})',context);
 
 test('yes, no and a visibly unanswered question are distinct from no question', () => {
   for (const [value,want] of [['yes',true],['no',false],[null,null]]) {
@@ -87,12 +87,30 @@ test('meeting checkbox is opt-in only, with an independently visible link', asyn
   const text = {...element, textContent:o.label};
   const link = {...element, textContent:o.privacy_label, getAttribute:()=>o.privacy_url};
   const box = {...element, type:'checkbox', checked:false, closest:()=>label};
-  const nodes = {label,'label span':text,a:link};
-  const form = {...element,querySelector:k=>nodes[k],querySelectorAll:()=>[box]};
+  const nodes = {label,'label span':text,a:link,input:box};
+  const events = {};
+  const form = {...element,querySelector:k=>nodes[k],querySelectorAll:()=>[box],
+    addEventListener:(k,fn)=>events[k]=fn};
+  let name = 'Guest', email = 'guest@example.invalid';
   const read = ()=>visibleChoice(form,o,'');
+  bindCheckbox(form,o,()=>[name,email]);
+  const click = ()=>events.click({target:box,isTrusted:true});
   assert.equal(read().accepted,null);
   box.checked=true;
+  assert.equal(read(),undefined,'restored state cannot opt in');
+  events.click({target:link,isTrusted:true});
+  assert.equal(read(),undefined,'privacy link is independent');
+  events.click({target:box,isTrusted:false});
+  assert.equal(read(),undefined,'script click');
+  click();
   assert.equal(read().accepted,true);
+  email='another@example.invalid';
+  assert.equal(read(),undefined,'autofill without input event');
+  email='guest@example.invalid';
+  name='Someone else';
+  assert.equal(read(),undefined,'silent name change');
+  name='Guest';
+  click();
   const request = bookingRequest('',o);
   const payload = {event_type_slug:'demo',booking_consent:read()};
   context.fetch=async()=>({ok:true,json:async()=>({booking_consent:o,price_cents:0,location_type:'google_meet'})});
@@ -100,12 +118,18 @@ test('meeting checkbox is opt-in only, with an independently visible link', asyn
   assert.equal(JSON.parse(first.body).booking_consent.accepted,true);
   assert.equal(await request(payload,()=>true),first);
   box.checked=false;
+  assert.equal(read(),undefined,'lost check is not a blank response');
+  click();
   assert.equal(read().accepted,null);
   box.checked=true;
+  click();
   resetChoice(form);
   assert.equal(box.checked,false);
   assert.equal(read(),undefined);
   box.checked=true;
+  assert.equal(read(),undefined,'reset invalidates the old click');
+  click();
+  assert.equal(read().accepted,true);
   assert.equal(visibleChoice(form,o,'123'),undefined);
   for (const [node,key,value] of [[box,'disabled',true],[box,'defaultChecked',true],[box,'indeterminate',true],
     [link,'hidden',true],[label,'contains',()=>true],[text,'textContent','changed'],[link,'getAttribute',()=>'/other'],
@@ -138,6 +162,7 @@ test('inline and popup share a single optional meeting checkbox before submit', 
     const f=show(), block=f.children.at(-3);
     assert.equal(f.children.at(-1).type,'submit');
     assert.equal(block.class,'recording-opt');
+    assert.equal(typeof block.listeners.click,'function');
     assert.equal(block.children.length,2);
     assert.equal(block.children[0].tag,'label');
     assert.equal(block.children[1].href,o.privacy_url);

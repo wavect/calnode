@@ -712,7 +712,11 @@ body {
   let requestFor = bookingRequest('', offer);
   const choice = $('booking-choice');
   let choiceRevision = 0;
-  choice?.addEventListener('change', () => { choice.choiceCleared = false; choiceRevision++; });
+  bindCheckbox(choice, offer, () => [$('booking-form').elements.name.value.trim(), $('f-email').value.trim()]);
+  choice?.addEventListener('change', () => {
+    if (!offer.notice_version.endsWith('-v4')) choice.choiceCleared = false;
+    choiceRevision++;
+  });
   function refreshChoice() {
     choiceRevision++;
     document.querySelectorAll('[data-meeting-notice]').forEach(n => { n.hidden = !!$('f-phone')?.value.trim(); });
