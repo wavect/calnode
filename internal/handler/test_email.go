@@ -110,18 +110,14 @@ func (h *Handler) SendTestEmail(w http.ResponseWriter, r *http.Request) {
 	}
 	h.applyBranding(r.Context(), &d)
 
-	subject, body, html, _ := mailer.RenderBody(req.Type, d)
-	if strings.HasPrefix(body, "(template render error:") {
-		h.logger.ErrorContext(r.Context(), "test email: template render failed", "body", body)
+	d.Design = h.AppointmentDesign
+	msg := mailer.BookingPreview(req.Type, d)
+	if strings.HasPrefix(msg.Text, "(template render error:") {
+		h.logger.ErrorContext(r.Context(), "test email: template render failed", "body", msg.Text)
 		h.writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	if err := h.mailer.Send(r.Context(), mailer.Message{
-		To:      []string{user.Email},
-		Subject: "[TEST] " + subject,
-		Text:    body,
-		HTML:    html,
-	}); err != nil {
+	if err := h.mailer.Send(r.Context(), msg); err != nil {
 		h.logger.ErrorContext(r.Context(), "test email: send", "error", err)
 		h.writeError(w, http.StatusInternalServerError, "failed to send test email")
 		return

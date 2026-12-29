@@ -32,13 +32,13 @@ func sampleBookingData() BookingData {
 func TestRenderHTML_allTemplates(t *testing.T) {
 	d := sampleBookingData()
 	cases := map[string]string{
-		"confirm-org":     renderHTML(htmlConfirmOrg, d),
-		"confirm-host":    renderHTML(htmlConfirmHost, d),
-		"cancel-org":      renderHTML(htmlCancelOrg, d),
-		"cancel-host":     renderHTML(htmlCancelHost, d),
-		"reschedule-org":  renderHTML(htmlRescheduleOrg, d),
-		"reschedule-host": renderHTML(htmlRescheduleHost, d),
-		"reminder-org":    renderHTML(htmlReminderOrg, d),
+		"confirm-org":     bookingMessage("confirmation", d, false).HTML,
+		"confirm-host":    bookingMessage("confirmation", d, true).HTML,
+		"cancel-org":      bookingMessage("cancellation", d, false).HTML,
+		"cancel-host":     bookingMessage("cancellation", d, true).HTML,
+		"reschedule-org":  bookingMessage("reschedule", d, false).HTML,
+		"reschedule-host": bookingMessage("reschedule", d, true).HTML,
+		"reminder-org":    bookingMessage("reminder", d, false).HTML,
 	}
 	for name, out := range cases {
 		if strings.TrimSpace(out) == "" {
@@ -65,7 +65,7 @@ func TestRenderHTML_allTemplates(t *testing.T) {
 
 	// With a logo, the header renders the image with the brand as alt text.
 	d.LogoURL = "https://cdn.example.com/logo.png"
-	withLogo := renderHTML(htmlConfirmOrg, d)
+	withLogo := bookingMessage("confirmation", d, false).HTML
 	if !strings.Contains(withLogo, `src="https://cdn.example.com/logo.png"`) {
 		t.Error("confirm-org: logo image not rendered when LogoURL set")
 	}
@@ -76,7 +76,7 @@ func TestRenderHTML_allTemplates(t *testing.T) {
 	// With a banner, it renders full-width below the logo, with no border/padding.
 	d.BannerURL = "https://cdn.example.com/banner.png"
 	d.BannerOpacity = 60
-	withBanner := renderHTML(htmlConfirmOrg, d)
+	withBanner := bookingMessage("confirmation", d, false).HTML
 	if !strings.Contains(withBanner, `src="https://cdn.example.com/banner.png"`) {
 		t.Error("confirm-org: banner image not rendered when BannerURL set")
 	}

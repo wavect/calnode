@@ -18,8 +18,10 @@ import (
 // AppointmentDesign is local, immutable artwork. An image is never fetched
 // while sending. References have an independent, per-delivery permission gate.
 type AppointmentDesign struct {
-	Logo  []byte
-	Marks []struct {
+	OperatorLanguage string `json:"operator_language,omitempty"`
+	OperatorName     string `json:"operator_name,omitempty"`
+	Logo             []byte
+	Marks            []struct {
 		Name string
 		PNG  []byte
 	}
@@ -78,7 +80,10 @@ func LoadAppointmentDesign(file string) (*AppointmentDesign, error) {
 	if d.Logo, err = sanitizePNG(d.Logo); err != nil {
 		return nil, invalid
 	}
-	brandOnly := &AppointmentDesign{Logo: d.Logo}
+	if d.OperatorLanguage != "" && d.OperatorLanguage != "en" && d.OperatorLanguage != "de" || d.OperatorName != "" && !plain(d.OperatorName, 80) {
+		return nil, invalid
+	}
+	brandOnly := &AppointmentDesign{Logo: d.Logo, OperatorLanguage: d.OperatorLanguage, OperatorName: d.OperatorName}
 	if len(d.Marks) > 4 || len(d.Cards) > 0 && len(d.Marks) == 0 {
 		return brandOnly, invalid
 	}
@@ -125,16 +130,16 @@ type referenceView struct {
 }
 
 const referencePanel = `{{define "references"}}
-<tr><td style="padding:0 24px 24px;color:#1c2528;line-height:1.5;">
-<table width="100%" role="presentation" cellpadding="0" cellspacing="0" style="border-top:1px solid #e1e6e8;"><tr><td style="padding:20px 0 0;">
-<p style="margin:0 0 6px;font-size:13px;font-weight:600;color:#276467;">{{.Label}}</p>
+<tr><td style="padding:0 24px 24px;color:#1d1d1f;line-height:1.5;overflow-wrap:anywhere;word-break:break-word;">
+<table width="100%" role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-spacing:0;table-layout:fixed;border-top:1px solid #e1e6e8;"><tr><td style="padding:20px 0 0;">
+<p style="margin:0 0 6px;font-size:14px;line-height:21px;font-weight:600;color:#36797d;">{{.Label}}</p>
 <p style="margin:0 0 6px;font-size:18px;font-weight:600;letter-spacing:-.3px;">{{.Title}}</p>
-<p lang="{{.BodyLang}}" style="margin:0 0 6px;font-size:15px;">{{.Body}}</p>
-<p style="margin:0 0 18px;font-size:13px;color:#505a60;">{{.Attribution}}</p>
-<p style="margin:0 0 8px;font-size:13px;color:#505a60;">{{.Clients}}</p>
-<div style="text-align:center;font-size:0;background:#fff;">{{range $i,$n := .Names}}<span style="display:inline-block;width:50%;max-width:106px;padding:8px 0;line-height:32px;vertical-align:middle;"><img src="cid:mark{{$i}}@appointment.invalid" alt="{{$n}}" width="86" style="width:86px;max-width:92%;height:auto;vertical-align:middle;border:0;font-size:12px;line-height:1.3;"></span>{{end}}</div>
-<p style="margin:12px 0 18px;color:#34484a;font-size:13px;">{{.Ranking}}</p>
-<p style="margin:0;font-size:12px;color:#596468;"><a href="{{.Link}}" style="color:#275e61;text-decoration:underline;">{{.Unsubscribe}}</a><br>{{.Explanation}}</p>
+<p lang="{{.BodyLang}}" style="margin:0 0 6px;font-size:16px;line-height:24px;">{{.Body}}</p>
+<p style="margin:0 0 18px;font-size:14px;line-height:21px;color:#505a60;">{{.Attribution}}</p>
+<p style="margin:0 0 8px;font-size:14px;line-height:21px;color:#505a60;">{{.Clients}}</p>
+<div style="text-align:center;font-size:0;background:#fff;">{{range $i,$n := .Names}}<span style="display:inline-block;width:50%;max-width:128px;padding:8px 0;line-height:32px;vertical-align:middle;"><img src="cid:mark{{$i}}@appointment.invalid" alt="{{$n}}" width="86" style="width:86px;max-width:92%;height:auto;vertical-align:middle;border:0;font-size:12px;line-height:1.3;"></span>{{end}}</div>
+<p style="margin:12px 0 18px;color:#34484a;font-size:14px;line-height:21px;">{{.Ranking}}</p>
+<p style="margin:0;font-size:14px;line-height:21px;color:#56565b;"><a href="{{.Link}}" style="color:#36797d;text-decoration:underline;">{{.Unsubscribe}}</a><br>{{.Explanation}}</p>
 </td></tr></table></td></tr>{{end}}`
 
 func (a *artwork) decorate(msg *Message) {
@@ -166,17 +171,20 @@ func (a *artwork) decorate(msg *Message) {
 // Called from SMTP serialization, including retries. Other transports
 // keep the native message because they cannot carry these inline parts.
 func (a *artwork) authorize(to string) *referenceView {
-	d := a.data
-	card, ok := d.Design.Cards[d.EventTypeSlug][d.Language][a.kind]
-	if to != d.OrganizerEmail || !ok || d.Design.permissions == nil || d.Locale == nil || d.Locale.Code != d.Language {
+	if a.kind != "confirmation" && a.kind != "24h" && a.kind != "1h" {
 		return nil
 	}
-	link := d.Design.permissions.issue(to, d.Language, a.kind)
+	d := a.data
+	card, ok := d.Design.Cards[d.EventTypeSlug][d.LocaleCode()][a.kind]
+	if to != d.OrganizerEmail || !ok || d.Design.permissions == nil || d.Locale == nil {
+		return nil
+	}
+	link := d.Design.permissions.issue(to, d.LocaleCode(), a.kind)
 	if link == "" {
 		return nil
 	}
 	v := &referenceView{referenceCard: card, Link: link, Unsubscribe: "Unsubscribe from references", Explanation: "Your appointment and service reminders stay unchanged."}
-	if d.Language == "de" {
+	if d.LocaleCode() == "de" {
 		v.Unsubscribe = "Referenzen abbestellen"
 		v.Explanation = "Termin und Erinnerungen bleiben bestehen."
 	}

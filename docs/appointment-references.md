@@ -1,13 +1,15 @@
 # Optional inline branding and references
 
-The default is off. This adds content to existing attendee confirmation, 24-hour and one-hour SMTP messages for the [appointment profile](appointment-reminders.md). It never schedules a message. The host, calendar attachments, verification, cancellation, reschedule and other messages keep their existing content. Other transports and demo mode retain their normal behavior. There is no change to the booking database.
+Local branding and references are both off by default. Plain text and HTML share localized appointment data. Only attendee confirmations, 24-hour and one-hour SMTP messages for the [appointment profile](appointment-reminders.md) can contain references. A reassignment, a preview, a host notification, a move, a cancellation or an account email never uses a reference grant. The renderer neither schedules messages nor changes the booking database.
 
 ## Brand only
 
-Set `APPOINTMENT_MAIL_FILE` to an absolute path to a private local JSON file. Supply a base64-encoded PNG in `logo`. Set the instance name for accessible alternative text. The inline logo replaces the remote header and banner in these three emails. There is no external image request. Plain-text alternatives and iCalendar attachments remain separate.
+Set `APPOINTMENT_MAIL_FILE` to an absolute path to a private local JSON file. Supply a base64-encoded PNG in `logo`. In branded SMTP messages the local logo replaces the remote header and banner, including for host and attendee appointment notices on selected event types, test sends and account mail. Plain-text alternatives and iCalendar attachments remain separate. Only SMTP embeds the image.
+
+Optional `operator_language` selects English (`en`, default) or German (`de`) for host notifications, account mail and administrator previews independently of the attendee locale. Set `operator_name` for alternative text when the instance name is unavailable.
 
 ```json
-{"logo":"BASE64_PNG"}
+{"logo":"BASE64_PNG","operator_name":"Example","operator_language":"en"}
 ```
 
 Restart all processes with the same configuration. Leave `APPOINTMENT_REFERENCE_DB` unset for branding alone. Check an isolated SMTP capture before releasing changes. Verify the selected event IDs, actual booker locale, mobile layout, images blocked, plain text, management links, invitations and retries.

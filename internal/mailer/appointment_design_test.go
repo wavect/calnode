@@ -257,9 +257,7 @@ func TestReferenceIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, msg := range m.all() {
-		if bytes.Contains(mustBuildRaw(t, smtpForTest(), msg), []byte("cid:")) {
-			t.Fatal("unrelated mail changed")
-		}
+		inspectAppointment(t, msg, false)
 	}
 	d.Design = nil
 	for _, hours := range []int{0, 24, 1} {

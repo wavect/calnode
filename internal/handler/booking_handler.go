@@ -1444,6 +1444,9 @@ func (h *Handler) dispatchBookingConfirmation(b *booking.Booking, in bookingConf
 		Locale:            i18n.BookingLocale(in.OrganizerLocale),
 	}
 	h.applyBranding(ctx, &bData)
+	if h.appointmentReminders[b.EventTypeID] {
+		bData.Design = h.AppointmentDesign
+	}
 	// Every assigned host attends (Group books several; round-robin/Normal one).
 	hosts, err := h.assignedHosts(ctx, b.ID)
 	if err != nil || len(hosts) == 0 {
@@ -1503,9 +1506,6 @@ func (h *Handler) dispatchBookingConfirmation(b *booking.Booking, in bookingConf
 	bData.HostName, bData.HostEmail = primaryHost(hosts).Name, primaryHost(hosts).Email
 	h.applyInviteDelivery(mailCtx, &bData, b.InviteDelivery, b.HostID)
 	bData.ICSSequence = int(b.UpdatedAt.Unix())
-	if h.appointmentReminders[b.EventTypeID] {
-		bData.Design = h.AppointmentDesign
-	}
 	if primaryPrefs.NotifyConfirmation {
 		if err := sendWithRetry(mailCtx, h.logger, b.ID, "attendee", func() error {
 			if !h.currentNotification(mailCtx, b) {
@@ -2150,6 +2150,9 @@ func (h *Handler) loadHostIntoData(ctx context.Context, hostID string, d *mailer
 func (h *Handler) loadCancellationData(ctx context.Context, b *booking.Booking) (mailer.BookingData, error) {
 	var d mailer.BookingData
 	d.BookingID = b.ID
+	if h.appointmentReminders[b.EventTypeID] {
+		d.Design = h.AppointmentDesign
+	}
 	d.StartAt = b.StartAt
 	d.EndAt = b.EndAt
 	d.LocationValue = b.LocationValue
