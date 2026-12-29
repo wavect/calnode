@@ -669,7 +669,11 @@
           ]);
         }
         form.appendChild(choice);
-        choice.addEventListener('change', () => { choice.choiceCleared = false; choiceRevision++; });
+        bindCheckbox(choice, offer, () => [name.value.trim(), email.value.trim()]);
+        choice.addEventListener('change', () => {
+          if (!offer.notice_version.endsWith('-v4')) choice.choiceCleared = false;
+          choiceRevision++;
+        });
         var refreshChoice = function () {
           choiceRevision++;
           resetChoice(choice);
