@@ -21,6 +21,7 @@ import (
 	"github.com/calnode/calnode/internal/db"
 	"github.com/calnode/calnode/internal/i18n"
 	"github.com/calnode/calnode/internal/mailer"
+	"github.com/calnode/calnode/internal/reminder"
 	"github.com/calnode/calnode/internal/slots"
 	"github.com/calnode/calnode/internal/uid"
 	"github.com/calnode/calnode/internal/webhook"
@@ -950,6 +951,12 @@ func (h *Handler) CreateBooking(w http.ResponseWriter, r *http.Request) {
 	if kind != "" {
 		version, lang, accepted = h.handoff.Choice(req.BookingConsent)
 	}
+	// Chinese reminders can be requested even when the booking UI falls back
+	// to English. Never infer the attendee language from a recording choice.
+	attendeeLocale := loc.Code
+	if h.appointmentReminders[et.ID] && req.Language == "zh" {
+		attendeeLocale = "zh"
+	}
 	b, err := h.bookingSvc.Create(r.Context(), booking.CreateParams{
 		HandoffKind:     kind,
 		ConsentAccepted: accepted,
@@ -969,7 +976,7 @@ func (h *Handler) CreateBooking(w http.ResponseWriter, r *http.Request) {
 			Name:         req.Name,
 			Email:        req.Email,
 			IANATimezone: req.Timezone,
-			Locale:       i18n.Resolve("", req.Language).Code,
+			Locale:       attendeeLocale,
 		},
 		Answers:             answers,
 		MaxActivePerInvitee: et.MaxActiveBookings,
@@ -2201,6 +2208,9 @@ func (h *Handler) enqueueReminder(ctx context.Context, bookingID string, startAt
 // enqueueBookingReminders loads the event type's reminder list and enqueues one job per
 // entry. Falls back to a single 24-hour reminder when no explicit list is configured.
 func (h *Handler) enqueueBookingReminders(ctx context.Context, etID, bookingID string, startAt time.Time) error {
+	if h.appointmentReminders[etID] {
+		return reminder.Schedule(ctx, h.db, etID, bookingID, startAt, time.Now())
+	}
 	rows, err := h.db.QueryContext(ctx,
 		`SELECT hours_before FROM event_type_reminders WHERE event_type_id = ? ORDER BY hours_before DESC`, etID)
 	if err != nil {

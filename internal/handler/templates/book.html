@@ -761,7 +761,7 @@ body {
           phone: form.elements.phone?.value.trim() || "",
           booking_consent: decision,
           timezone: TZ,
-          language: LOCALE,
+          language: new URLSearchParams(location.search).get("lang") === "zh" ? "zh" : LOCALE,
           hp_extra: form.hp_extra.value,
           answers,
         }),

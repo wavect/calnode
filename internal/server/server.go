@@ -85,6 +85,8 @@ func shadowedEnv(entries []envEntry) []string {
 
 func BuildHandler(ctx context.Context, cfg *config.Config, db *sql.DB, logger *slog.Logger) (*handler.Handler, func()) {
 	h := handler.New(db, logger)
+	appointmentIDs := appointmentReminderIDs(ctx, cfg, db, logger)
+	h.SetAppointmentReminders(appointmentIDs)
 	if !cfg.DemoMode && cfg.Handoff.Dir != "" {
 		h.SetHandoff(cfg.Handoff)
 	}
@@ -191,7 +193,7 @@ func BuildHandler(ctx context.Context, cfg *config.Config, db *sql.DB, logger *s
 		if publicURL == "" {
 			publicURL = cfg.BaseURL
 		}
-		wrk := worker.New(db, whs, logger, worker.WithMailer(live), worker.WithPublicURL(publicURL))
+		wrk := worker.New(db, whs, logger, worker.WithMailer(live), worker.WithPublicURL(publicURL), worker.WithAppointmentReminders(appointmentIDs))
 		// Notetaker jobs live in the handler package (they need LLM/S3/encKey).
 		wrk.RegisterHandler("notetaker.transcribe", h.JobNotetakerTranscribe)
 		wrk.RegisterHandler("notetaker.summarize", h.JobNotetakerSummarize)
@@ -700,4 +702,22 @@ func seedSMTPToDB(db *sql.DB, cfg *config.Config, encKey [32]byte, logger *slog.
 	if n, _ := res.RowsAffected(); n > 0 {
 		logger.Info("mailer: seeded SMTP settings from env vars into database (env vars can now be removed)")
 	}
+}
+
+func appointmentReminderIDs(ctx context.Context, cfg *config.Config, db *sql.DB, logger *slog.Logger) map[string]bool {
+	// Bind exact slugs to IDs once so renaming or reusing a slug cannot
+	// silently enroll a different event type while the server is running.
+	var appointmentIDs map[string]bool
+	if !cfg.DemoMode && len(cfg.AppointmentReminderSlugs) > 0 {
+		appointmentIDs = make(map[string]bool)
+		for _, slug := range cfg.AppointmentReminderSlugs {
+			var id string
+			if err := db.QueryRowContext(ctx, "SELECT id FROM event_types WHERE slug=?", slug).Scan(&id); err != nil {
+				logger.Warn("appointment reminder event unavailable, keeping native defaults", "slug", slug, "error", err)
+				continue
+			}
+			appointmentIDs[id] = true
+		}
+	}
+	return appointmentIDs
 }

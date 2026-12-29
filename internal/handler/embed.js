@@ -238,6 +238,7 @@
         this.style.setProperty('--booking-accent', this.info.booking_accent || '#111827');
         this.style.setProperty('--booking-accent-text', this.info.booking_accent_foreground || '#ffffff');
         this.locale = this.info.locale || '';
+        this.bookingLanguage = lang === 'zh' ? 'zh' : this.locale;
         this.i18n = this.info.i18n || {};
         this.dow = dowLabels(this.locale);
         this.setAttribute('lang', this.locale || 'en'); // accessibility: announce the resolved language
@@ -687,7 +688,7 @@
         });
         fetch(BASE + '/v1/bookings', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ event_type_slug: self.slug, start_at: slot.start, name: name.value.trim(), email: email.value.trim().toLowerCase(), phone: phone.value.trim(), timezone: TZ, language: self.locale, hp_extra: hp.value, answers: answers,
+          body: JSON.stringify({ event_type_slug: self.slug, start_at: slot.start, name: name.value.trim(), email: email.value.trim().toLowerCase(), phone: phone.value.trim(), timezone: TZ, language: self.bookingLanguage, hp_extra: hp.value, answers: answers,
             booking_consent: decision,
           }),
         }).then(function (r) {

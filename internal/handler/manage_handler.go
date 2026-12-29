@@ -290,6 +290,13 @@ func (h *Handler) rescheduleSideEffects(bCopy booking.Booking, capturedEtID stri
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
+	// Schedule before calendar and mail work can consume the deadline.
+	if h.appointmentReminders[capturedEtID] {
+		if err := h.enqueueBookingReminders(ctx, capturedEtID, bCopy.ID, bCopy.StartAt); err != nil {
+			h.logger.Error("reschedule: replace appointment reminders", "error", err, "booking_id", bCopy.ID)
+		}
+	}
+
 	// LiveKit join URLs expire with the original meeting: re-mint them first so the
 	// email data loaded below, the manage page, and the stored record all carry
 	// links valid past the new end (#98). Same room, new expiry.
@@ -358,6 +365,9 @@ func (h *Handler) rescheduleSideEffects(bCopy booking.Booking, capturedEtID stri
 		}
 	}
 
+	if h.appointmentReminders[capturedEtID] {
+		return
+	}
 	if err := h.replaceReminderJobs(ctx, bCopy.ID, capturedEtID, bCopy.StartAt); err != nil {
 		h.logger.Error("reschedule: replace reminder jobs", "error", err, "booking_id", bCopy.ID)
 	}

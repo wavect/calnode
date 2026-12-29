@@ -13,6 +13,8 @@ import (
 )
 
 type Config struct {
+	AppointmentReminderSlugs []string
+
 	Handoff        handoff.Config
 	handoffErr     error
 	Port           string
@@ -135,9 +137,10 @@ func Load() *Config {
 		ZoomClientID:     getEnv("ZOOM_CLIENT_ID", ""),
 		ZoomClientSecret: getEnv("ZOOM_CLIENT_SECRET", ""),
 
-		EmbedAllowedOrigins: splitCSV(getEnv("EMBED_ALLOWED_ORIGINS", "")),
-		DataDir:             getEnv("DATA_DIR", "data"),
-		TrustedProxyCIDRs:   splitCSV(getEnv("TRUSTED_PROXY_CIDRS", "")),
+		AppointmentReminderSlugs: splitCSV(os.Getenv("APPOINTMENT_REMINDER_SLUGS")),
+		EmbedAllowedOrigins:      splitCSV(getEnv("EMBED_ALLOWED_ORIGINS", "")),
+		DataDir:                  getEnv("DATA_DIR", "data"),
+		TrustedProxyCIDRs:        splitCSV(getEnv("TRUSTED_PROXY_CIDRS", "")),
 		// Space-separated, not comma: the value goes into a CSP source list verbatim, so
 		// it reads the same in the env var as it does in the header.
 		FrameAncestors: strings.Fields(getEnv("FRAME_ANCESTORS", "")),
