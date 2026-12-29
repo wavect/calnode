@@ -1,4 +1,4 @@
-// Package handoff publishes optional booking metadata. It has no consent state.
+// Package handoff publishes optional booking metadata. A booking never authorizes recording.
 package handoff
 
 import (
@@ -11,12 +11,15 @@ import (
 	"unicode"
 )
 
+var noticeVersion = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
+
 var uuid = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$`)
 
 type Config struct {
-	ToolName, PrivacyEN, PrivacyDE string
-	Dir                            string
-	Events                         map[string]string // immutable event type ID -> kind
+	Operator, Version, PrivacyES, PrivacyZH string
+	ToolName, PrivacyEN, PrivacyDE          string
+	Dir                                     string
+	Events                                  map[string]string // immutable event type ID -> kind
 }
 
 func Load() (Config, error) {
@@ -30,10 +33,21 @@ func Load() (Config, error) {
 	if c.ToolName == "" || len(c.ToolName) > 100 || strings.IndexFunc(c.ToolName, unicode.IsControl) >= 0 || strings.ContainsAny(c.ToolName, "<>") {
 		return Config{}, errors.New("BOOKING_HANDOFF_TOOL requires a plain-text name")
 	}
-	for _, raw := range []string{c.PrivacyEN, c.PrivacyDE} {
+	links := []string{c.PrivacyEN, c.PrivacyDE}
+	if os.Getenv("BOOKING_HANDOFF_LOCAL_CONSENT") == "true" {
+		c.Operator = strings.TrimSpace(os.Getenv("BOOKING_HANDOFF_OPERATOR"))
+		c.Version = os.Getenv("BOOKING_HANDOFF_CONSENT_VERSION")
+		c.PrivacyES = os.Getenv("BOOKING_HANDOFF_PRIVACY_ES")
+		c.PrivacyZH = os.Getenv("BOOKING_HANDOFF_PRIVACY_ZH")
+		if c.Operator == "" || len(c.Operator) > 100 || strings.ContainsAny(c.Operator, "<>") || strings.IndexFunc(c.Operator, unicode.IsControl) >= 0 || !noticeVersion.MatchString(c.Version) {
+			return Config{}, errors.New("local consent requires a plain-text operator and version identifier")
+		}
+		links = append(links, c.PrivacyES, c.PrivacyZH)
+	}
+	for _, raw := range links {
 		u, err := url.Parse(raw)
 		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || strings.ContainsAny(raw, " <>\"") {
-			return Config{}, errors.New("booking handoff requires public HTTPS privacy links in English and German")
+			return Config{}, errors.New("booking handoff requires public HTTPS privacy links for each enabled language")
 		}
 	}
 	for _, entry := range strings.Split(os.Getenv("BOOKING_HANDOFF_EVENTS"), ",") {

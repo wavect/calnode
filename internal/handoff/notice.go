@@ -9,13 +9,13 @@ type Notice struct {
 func (c Config) Notice(lang string) *Notice {
 	if lang == "de" {
 		return &Notice{
-			Text:  "Die Buchung ist keine Einwilligung. Eine Aufzeichnung mit " + c.ToolName + " ist bei Videoanrufen erst zulässig, wenn alle Anwesenden einzeln und freiwillig zugestimmt haben. Das gleiche Gespräch ist ohne Aufzeichnung möglich. Ein Widerruf ist jederzeit möglich.",
+			Text:  "Die Buchung allein ist keine Einwilligung. Eine Aufzeichnung mit " + c.ToolName + " ist bei Videoanrufen erst zulässig, wenn alle Anwesenden einzeln und freiwillig zugestimmt haben. Das gleiche Gespräch ist ohne Aufzeichnung möglich. Ein Widerruf ist jederzeit möglich.",
 			Label: "Datenschutz und Widerruf",
 			URL:   c.PrivacyDE,
 		}
 	}
 	return &Notice{
-		Text:  "Booking does not give consent. Recording video calls with " + c.ToolName + " requires a separate, voluntary opt-in from everyone present before recording starts. The same call is available without recording. You can withdraw at any time.",
+		Text:  "Booking alone does not give consent. Recording video calls with " + c.ToolName + " requires a separate, voluntary opt-in from everyone present before recording starts. The same call is available without recording. You can withdraw at any time.",
 		Label: "Privacy and withdrawal",
 		URL:   c.PrivacyEN,
 	}

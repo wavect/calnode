@@ -761,7 +761,8 @@ func (h *Handler) CreateBooking(w http.ResponseWriter, r *http.Request) {
 		// since the embed widget's cross-origin fetch can't rely on the same-origin
 		// calnode_lang cookie, and a site owner's forced lang= override wouldn't be visible
 		// from headers alone. See internal-docs/i18n-plan.md.
-		Language string `json:"language"`
+		Language       string          `json:"language"`
+		BookingConsent json.RawMessage `json:"booking_consent"`
 		// Deliberately NOT named "company": browsers map that to the organization
 		// autofill entry (ignoring autocomplete="off") and fill this invisible field
 		// for real humans, who are then rejected as bots (#33).
@@ -943,18 +944,25 @@ func (h *Handler) CreateBooking(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	kind := h.handoffKind(et)
+	var version, lang string
+	if kind != "" {
+		version, lang = h.handoff.Choice(req.BookingConsent)
+	}
 	b, err := h.bookingSvc.Create(r.Context(), booking.CreateParams{
-		HandoffKind:   h.handoffKind(et),
-		EventTypeID:   et.ID,
-		HostIDs:       candidates,
-		RoutingMode:   et.RoutingMode,
-		RRStrategy:    et.RRStrategy,
-		RequiredHosts: required,
-		OptionalHosts: optional,
-		StartAt:       startAt.UTC(),
-		EndAt:         endAt,
-		LocationValue: locValue,
-		LocationType:  et.LocationType,
+		HandoffKind:    kind,
+		ConsentVersion: version,
+		ConsentLang:    lang,
+		EventTypeID:    et.ID,
+		HostIDs:        candidates,
+		RoutingMode:    et.RoutingMode,
+		RRStrategy:     et.RRStrategy,
+		RequiredHosts:  required,
+		OptionalHosts:  optional,
+		StartAt:        startAt.UTC(),
+		EndAt:          endAt,
+		LocationValue:  locValue,
+		LocationType:   et.LocationType,
 		Organizer: booking.Attendee{
 			Name:         req.Name,
 			Email:        req.Email,

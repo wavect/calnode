@@ -1,6 +1,6 @@
 # Optional booking handoff
 
-Calnode can publish one private JSON snapshot per booking for a separate meeting assistant. The default is off. There is no network sender, consent form, recording, additional email or change to the built-in transcription settings. This feature never grants permission to record.
+Calnode can publish one private JSON snapshot per booking for a separate meeting assistant. The default is off. A second, independent switch enables an optional individual choice for operators who process recordings on their own systems. There is no network sender, recording, additional email or change to the built-in transcription settings. This feature never grants permission to record.
 
 ## Setup
 
@@ -21,6 +21,30 @@ The HTTP server rejects invalid enabled settings and demo mode. Check event IDs 
 
 The hosted booking form and confirmation show a video-call notice. Enrolled bookings include the notice in attendee confirmation and reschedule emails, calendar links, iCalendar attachments and provider event descriptions. Existing mail and invite preferences still apply. The German locale uses the German notice and URL. Other locales use English for this notice. Headless clients and third-party embeds should provide equivalent pre-booking information. Avoid adding another consent prompt or relying on a booking question.
 
+## Optional local processing disclosure
+
+Keep this second switch off unless the exact published wording, including processing on the operator's own systems without an additional external recording or AI provider, is accurate and approved. Archive the approved wording and configuration by version. Change the version whenever the text, operator, scope or terms change. Configure all four HTTPS privacy links, including the two above.
+
+```dotenv
+BOOKING_HANDOFF_LOCAL_CONSENT=false
+BOOKING_HANDOFF_OPERATOR=Example
+BOOKING_HANDOFF_CONSENT_VERSION=example-v1
+BOOKING_HANDOFF_PRIVACY_ES=https://example.invalid/es/privacy/#meeting-recording
+BOOKING_HANDOFF_PRIVACY_ZH=https://example.invalid/zh/privacy/#meeting-recording
+```
+
+The hosted booking page and inline and popup widgets show one initially unchecked, optional checkbox. Changing email or selecting a telephone appointment clears it. An unchecked choice never authorizes capture. The choice is personal and specific to the described tool. It cannot cover another attendee, a different recording provider or marketing.
+
+Headless clients should request `GET /v1/event-types/{slug}/public?lang=de` with the desired language. For eligible event types the optional `booking_consent` object contains `notice_version`, `lang`, `label`, `details`, `privacy_url` and `privacy_label`. Supported choice languages are en, de, es and zh. Explicit zh selects the Chinese disclosure even when the surrounding calendar uses its normal fallback. Require a valid offer, `location_type: "google_meet"`, a zero price and no phone substitution. Render the complete offer as text and a trusted link before submission. Never show it on fallback forms or infer its availability from the event type.
+
+Only after an explicit check, include this additional field in the ordinary `POST /v1/bookings` body, using the exact returned version and language. Omit it otherwise. Reuse the same body and idempotency key on retry.
+
+```json
+{"booking_consent":{"accepted":true,"notice_version":"example-v1","lang":"de"}}
+```
+
+Unknown proof fields, unsupported languages, stale versions and disabled offers do not produce a choice. Booking remains available. The response and intake answers never include it. A qualifying choice is bound to the booking and revision 1 in the booking transaction, using the existing creation timestamp and organizer address. A changed schedule, cancellation, reassignment, changed published snapshot or superseded version invalidates it. The initial provisioning of a missing Meet link is expected.
+
 ## Reader contract
 
 The enrolment row commits with the booking. Every 15 seconds the publisher reconciles enrolled IDs with current booking data, including delayed calendar links and changes made while it was offline. Only canonical HTTPS Meet join links are eligible. A missing initial link waits for calendar provisioning. Monitor missing links and publisher errors. A bad roster or link after publication retires the handoff. Check the underlying booking before arranging a new handoff.
@@ -31,9 +55,10 @@ Each file is named `<id>.json` and contains one UTF-8 JSON object with a trailin
 - `revision` is a positive integer increasing per ID as published state changes. Intermediate changes can coalesce. A retry or restart reproduces the same revision for the same state. Accept gaps and ignore older or identical revisions. Reject conflicting data at the same revision.
 - `start` and `end` are UTC RFC 3339 strings ending in Z, optionally with fractional seconds. `url` is the attendee join URL. `kind` is `intro` or `technical`.
 - `attendees` includes the booking organizer followed by all assigned hosts, deduplicated by email without regard to case. Entries contain only `email` and `lang`. German bookers use `de`, otherwise `en`. Hosts default to `en` because Calnode has no host language preference.
+- Optional `booking_consent` appears only for an affirmative choice on the original revision. It contains the organizer's `email`, server UTC `at`, `notice_version`, disclosure `lang` and `verified: false`. Public booking cannot establish email ownership. The authenticated consumer must verify the matching address separately, check the exact event, revision and approved version, and obtain individual confirmation before relying on it. Do not send duplicate requests or repeatedly prompt anyone who declines. A missing choice never counts as agreement.
 - A cancellation contains only `id`, `revision` and `cancelled: true`. Honor it even if the earlier snapshot was never received. Discard superseded plans and consent when the revision changes.
 
-Synthetic examples cover [creation](../internal/handoff/testdata/booked.json), [rescheduling](../internal/handoff/testdata/rescheduled.json) and [cancellation](../internal/handoff/testdata/cancelled.json). Use isolated test mode with no mail or conferencing access.
+Synthetic examples cover [creation](../internal/handoff/testdata/booked.json), [an alternative with a personal choice](../internal/handoff/testdata/choice.json), [rescheduling](../internal/handoff/testdata/rescheduled.json) and [cancellation](../internal/handoff/testdata/cancelled.json). Use isolated test mode with no mail or conferencing access.
 
 ## Pull and expiry
 

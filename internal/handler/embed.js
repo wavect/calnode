@@ -622,6 +622,26 @@
         form.appendChild(field);
         qInputs.push({ q: q, inp: inp });
       });
+      var offer = this.info.booking_consent;
+      var choice;
+      if (offer && this.info.location_type === 'google_meet' && this.info.price_cents === 0) {
+        choice = el('input', { id: 'recording-choice', type: 'checkbox', autocomplete: 'off', 'aria-describedby': 'recording-details' });
+        var field = el('div', { class: 'field booking-choice', lang: offer.lang }, [
+          el('div', { class: 'field-checkbox' }, [choice, el('label', { for: 'recording-choice', text: offer.label })]),
+          el('p', { id: 'recording-details', text: offer.details + ' ' }, [
+            el('a', { href: offer.privacy_url, text: offer.privacy_label, target: '_blank', rel: 'noopener noreferrer' }),
+          ]),
+        ]);
+        form.appendChild(field);
+        var refreshChoice = function () {
+          choice.checked = false;
+          choice.disabled = !!phone.value.trim();
+          field.hidden = choice.disabled;
+        };
+        phone.addEventListener('input', refreshChoice);
+        email.addEventListener('input', refreshChoice);
+        refreshChoice();
+      }
       var errBox = el('p', { class: 'form-error' });
       var cta = el('button', { class: 'btn-primary', type: 'submit', text: t(this.i18n, 'confirm_booking') });
       form.appendChild(errBox); form.appendChild(cta);
@@ -642,7 +662,11 @@
         });
         fetch(BASE + '/v1/bookings', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ event_type_slug: self.slug, start_at: slot.start, name: name.value.trim(), email: email.value.trim().toLowerCase(), phone: phone.value.trim(), timezone: TZ, language: self.locale, hp_extra: hp.value, answers: answers }),
+          body: JSON.stringify({ event_type_slug: self.slug, start_at: slot.start, name: name.value.trim(), email: email.value.trim().toLowerCase(), phone: phone.value.trim(), timezone: TZ, language: self.locale, hp_extra: hp.value, answers: answers,
+            booking_consent: choice && choice.checked && !choice.disabled && !phone.value.trim()
+              ? { accepted: true, notice_version: offer.notice_version, lang: offer.lang }
+              : undefined,
+          }),
         }).then(function (r) {
           return r.json().then(function (data) { return { ok: r.ok, status: r.status, data: data }; });
         }).then(function (res) {

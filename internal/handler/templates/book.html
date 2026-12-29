@@ -241,7 +241,17 @@ body {
           {{end}}
         </div>
         {{end}}
+        {{with .ConsentOffer}}
+        <div class="field booking-choice" id="booking-choice" lang="{{.Lang}}">
+          <div class="field-checkbox">
+            <input id="recording-choice" type="checkbox" autocomplete="off" aria-describedby="recording-details" data-version="{{.Version}}" data-lang="{{.Lang}}">
+            <label for="recording-choice">{{.Label}}</label>
+          </div>
+          <p id="recording-details">{{.Details}} <a href="{{.PrivacyURL}}" target="_blank" rel="noopener noreferrer">{{.PrivacyLabel}}</a></p>
+        </div>
+        {{else}}
         {{with .HandoffNotice}}<p class="hint notice-hint">{{.Text}} <a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Label}}</a></p>{{end}}
+        {{end}}
         <p id="form-error" class="form-error" role="alert"></p>
         <button type="submit" id="submit-btn" class="btn-primary">{{call .T "confirm_booking"}}</button>
       </form>
@@ -664,6 +674,7 @@ body {
     if (i < 0 || i >= slotsCache.length) return;
     if (slotsCache[i].taken) return; // never bookable, whatever route got us here
     pickedSlot = slotsCache[i];
+    if ($('recording-choice')) $('recording-choice').checked = false;
     renderHosts(pickedSlot.host_ids);
     document.querySelectorAll('.slot-btn').forEach(b =>
       b.classList.toggle('sel', Number(b.dataset.i) === i)
@@ -676,6 +687,18 @@ body {
   $('cal-back-btn').addEventListener('click', () => setStep('cal'));
 
   // ── Booking form ──────────────────────────────────────────────────────────
+  const choice = $('recording-choice');
+  if (choice) {
+    const refreshChoice = () => {
+      choice.checked = false;
+      choice.disabled = !!$('f-phone')?.value.trim();
+      $('booking-choice').hidden = choice.disabled;
+    };
+    $('f-phone')?.addEventListener('input', refreshChoice);
+    $('f-email').addEventListener('input', refreshChoice);
+    window.addEventListener('pageshow', refreshChoice);
+    refreshChoice();
+  }
   $('booking-form').addEventListener('submit', async e => {
     e.preventDefault();
     if (!pickedSlot) return;
@@ -724,6 +747,9 @@ body {
           name: form.name.value.trim(),
           email: form.email.value.trim(),
           phone: form.elements.phone?.value.trim() || "",
+          booking_consent: choice?.checked && !choice.disabled && !form.elements.phone?.value.trim()
+            ? { accepted: true, notice_version: choice.dataset.version, lang: choice.dataset.lang }
+            : undefined,
           timezone: TZ,
           language: LOCALE,
           hp_extra: form.hp_extra.value,

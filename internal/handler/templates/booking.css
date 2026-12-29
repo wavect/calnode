@@ -277,6 +277,11 @@
   transition: border-color .12s;
 }
 .field select:focus { border-color: #111827; }
+.booking-choice[hidden] { display: none; }
+.booking-choice .field-checkbox { align-items: flex-start; line-height: 1.4; }
+.booking-choice .field-checkbox input[type="checkbox"] { margin-top: .15rem; }
+.booking-choice p { color: #4b5563; font-size: .8125rem; line-height: 1.45; margin: .25rem 0 0; overflow-wrap: anywhere; }
+.booking-choice a { color: inherit; text-decoration: underline; }
 .field-checkbox { display: flex; align-items: center; gap: .5rem; margin-top: .25rem; }
 .field-checkbox input[type="checkbox"] { width: 15px; height: 15px; flex-shrink: 0; margin: 0; cursor: pointer; }
 .field-checkbox label { font-size: .875rem; color: #374151; margin: 0; cursor: pointer; }

@@ -31,6 +31,7 @@ func TestHandoffOptIn(t *testing.T) {
 	t.Setenv("BOOKING_HANDOFF_PRIVACY_DE", "https://example.invalid/de/privacy")
 	t.Setenv("BOOKING_HANDOFF_EVENTS", id+"=technical")
 	t.Setenv("BOOKING_HANDOFF_ENABLED", "")
+	t.Setenv("BOOKING_HANDOFF_LOCAL_CONSENT", "false")
 	c, err := Load()
 	check(t, err)
 	if c.Dir != "" || len(c.Events) > 0 {
@@ -41,6 +42,23 @@ func TestHandoffOptIn(t *testing.T) {
 	check(t, err)
 	if c.Events[id] != "technical" {
 		t.Fatal("missing mapping")
+	}
+	if c.Offer("de") != nil {
+		t.Fatal("choice requires separate activation")
+	}
+	t.Setenv("BOOKING_HANDOFF_LOCAL_CONSENT", "true")
+	t.Setenv("BOOKING_HANDOFF_CONSENT_VERSION", "")
+	if _, err := Load(); err == nil {
+		t.Fatal("missing disclosure version accepted")
+	}
+	t.Setenv("BOOKING_HANDOFF_CONSENT_VERSION", "example-v1")
+	t.Setenv("BOOKING_HANDOFF_OPERATOR", "Example")
+	t.Setenv("BOOKING_HANDOFF_PRIVACY_ES", "https://example.invalid/es/privacy")
+	t.Setenv("BOOKING_HANDOFF_PRIVACY_ZH", "https://example.invalid/zh/privacy")
+	c, err = Load()
+	check(t, err)
+	if c.Offer("de") == nil || c.Offer("zh") == nil || c.Offer("unknown") != nil {
+		t.Fatal("choice languages")
 	}
 	for _, link := range []string{"", "javascript:alert(1)", "https://user@example.invalid/path", "https://example.invalid/?private"} {
 		t.Setenv("BOOKING_HANDOFF_PRIVACY_EN", link)
@@ -74,6 +92,11 @@ type fixture struct {
 
 func setup(t *testing.T, kind string) fixture {
 	t.Helper()
+	return setupChoice(t, kind, "", "")
+}
+
+func setupChoice(t *testing.T, kind, version, lang string) fixture {
+	t.Helper()
 	database, err := db.Open("sqlite://:memory:")
 	check(t, err)
 	t.Cleanup(func() { database.Close() })
@@ -86,11 +109,11 @@ func setup(t *testing.T, kind string) fixture {
 	start := time.Date(2030, 4, 4, 10, 0, 0, 0, time.FixedZone("CEST", 7200))
 	b, err := booking.New(database).Create(t.Context(), booking.CreateParams{
 		EventTypeID: et, HostIDs: []string{host}, StartAt: start, EndAt: start.Add(30 * time.Minute),
-		LocationType: "google_meet", HandoffKind: kind,
+		LocationType: "google_meet", HandoffKind: kind, ConsentVersion: version, ConsentLang: lang,
 		Organizer: booking.Attendee{Name: "Private name", Email: "booker@example.invalid", Locale: "de"},
 	})
 	check(t, err)
-	cfg := Config{Dir: t.TempDir(), Events: map[string]string{et: kind}}
+	cfg := Config{Dir: t.TempDir(), Version: version, Events: map[string]string{et: kind}}
 	return fixture{database, cfg, b.ID, start, filepath.Join(cfg.Dir, b.ID+".json")}
 }
 
@@ -235,5 +258,55 @@ func TestHandoffCancelBeforeMint(t *testing.T) {
 	check(t, err)
 	if !strings.Contains(string(data), `"revision":2,"cancelled":true`) {
 		t.Fatal("missing tombstone")
+	}
+}
+
+func TestHandoffUnverifiedChoice(t *testing.T) {
+	for _, change := range []string{"reschedule", "before first publish", "new version", "host contact", "cancel"} {
+		t.Run(change, func(t *testing.T) {
+			f := setupChoice(t, "intro", "example-v1", "zh")
+			f.setURL(t, "https://meet.google.com/abc-defg-hij")
+			now := f.start.Add(-time.Hour)
+			read := func() event {
+				t.Helper()
+				f.sync(t, now)
+				raw, err := os.ReadFile(f.path)
+				check(t, err)
+				var e event
+				check(t, json.Unmarshal(raw, &e))
+				return e
+			}
+			if change != "before first publish" {
+				for range 2 {
+					e := read()
+					if e.Revision != 1 || e.Consent == nil || e.Consent.Verified || e.Consent.Email != "booker@example.invalid" || e.Consent.Lang != "zh" || e.Consent.Version != "example-v1" {
+						t.Fatalf("wrong choice %+v", e.Consent)
+					}
+					var created string
+					check(t, f.db.QueryRow("SELECT created_at FROM bookings WHERE id=?", f.id).Scan(&created))
+					if e.Consent.At != created || !strings.HasSuffix(created, "Z") {
+						t.Fatal("not the server timestamp")
+					}
+				}
+			}
+			switch change {
+			case "reschedule", "before first publish":
+				_, err := booking.New(f.db).Reschedule(t.Context(), f.id, f.start.Add(time.Hour), f.start.Add(90*time.Minute))
+				check(t, err)
+			case "new version":
+				f.cfg.Version = "example-v2"
+			case "host contact":
+				_, err := f.db.Exec("UPDATE users SET email='other@example.invalid'")
+				check(t, err)
+			case "cancel":
+				check(t, booking.New(f.db).CancelByID(t.Context(), f.id, "test"))
+			}
+			for range 2 {
+				e := read()
+				if e.Consent != nil || change != "before first publish" && e.Revision != 2 {
+					t.Fatalf("choice survived %s: %+v", change, e)
+				}
+			}
+		})
 	}
 }

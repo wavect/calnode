@@ -22,14 +22,15 @@ type attendee struct {
 }
 
 type event struct {
-	ID        string     `json:"id"`
-	Revision  int64      `json:"revision"`
-	Cancelled bool       `json:"cancelled,omitempty"`
-	Start     string     `json:"start,omitempty"`
-	End       string     `json:"end,omitempty"`
-	URL       string     `json:"url,omitempty"`
-	Kind      string     `json:"kind,omitempty"`
-	Attendees []attendee `json:"attendees,omitempty"`
+	Consent   *bookingConsent `json:"booking_consent,omitempty"`
+	ID        string          `json:"id"`
+	Revision  int64           `json:"revision"`
+	Cancelled bool            `json:"cancelled,omitempty"`
+	Start     string          `json:"start,omitempty"`
+	End       string          `json:"end,omitempty"`
+	URL       string          `json:"url,omitempty"`
+	Kind      string          `json:"kind,omitempty"`
+	Attendees []attendee      `json:"attendees,omitempty"`
 }
 
 // Only canonical Meet join links. Never forward arbitrary URLs, query strings,
@@ -180,14 +181,17 @@ func snapshot(ctx context.Context, db *sql.DB, cfg Config, id string, now time.T
 	var retired bool
 	var previous []byte
 	var eventID, status, start, end string
+	var choice bookingConsent
+	var consentRevision int64
 	e.ID = id
 	err = tx.QueryRowContext(ctx, `
         SELECT h.kind, h.revision, h.fingerprint, h.expires_at, h.retired,
                COALESCE(b.event_type_id,''), COALESCE(b.status,''), COALESCE(b.start_at,''),
-               COALESCE(b.end_at,''), COALESCE(b.location_value,'')
+               COALESCE(b.end_at,''), COALESCE(b.location_value,''),
+               h.consent_version,h.consent_lang,h.consent_revision,COALESCE(b.created_at,'')
         FROM booking_handoff h LEFT JOIN bookings b ON b.id=h.booking_id
         WHERE h.booking_id=?`, id).
-		Scan(&e.Kind, &revision, &previous, &expires, &retired, &eventID, &status, &start, &end, &e.URL)
+		Scan(&e.Kind, &revision, &previous, &expires, &retired, &eventID, &status, &start, &end, &e.URL, &choice.Version, &choice.Lang, &consentRevision, &choice.At)
 	if err != nil {
 		return e, false, err
 	}
@@ -232,6 +236,12 @@ func snapshot(ctx context.Context, db *sql.DB, cfg Config, id string, now time.T
 		}
 		e = event{ID: id, Cancelled: true}
 	}
+	if !cancel && consentRevision == 1 && revision <= 1 && choice.Version == cfg.Version && cfg.Offer(choice.Lang) != nil {
+		// participants orders the booker first. Only the server supplies the
+		// address, creation timestamp and verification status.
+		choice.Email = e.Attendees[0].Email
+		e.Consent = &choice
+	}
 	payload, err := json.Marshal(e)
 	if err != nil {
 		return e, false, err
@@ -239,8 +249,21 @@ func snapshot(ctx context.Context, db *sql.DB, cfg Config, id string, now time.T
 	digest := sha256.Sum256(payload)
 	if !bytes.Equal(previous, digest[:]) {
 		revision++
+		if revision > 1 && e.Consent != nil {
+			e.Consent = nil
+			payload, err = json.Marshal(e)
+			if err != nil {
+				return e, false, err
+			}
+			digest = sha256.Sum256(payload)
+		}
 		if cancel {
 			revision = max(revision, 2)
+		}
+		if consentRevision != 0 && e.Consent == nil {
+			if _, err = tx.ExecContext(ctx, `UPDATE booking_handoff SET consent_version='',consent_lang='',consent_revision=0 WHERE booking_id=?`, id); err != nil {
+				return e, false, err
+			}
 		}
 		if _, err = tx.ExecContext(ctx, `UPDATE booking_handoff SET revision=?,fingerprint=?,expires_at=?,retired=? WHERE booking_id=?`,
 			revision, digest[:], expires, cancel, id); err != nil {

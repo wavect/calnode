@@ -172,8 +172,10 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (*Booking, error) 
 	}
 
 	if p.HandoffKind != "" {
-		if _, err = tx.ExecContext(ctx, `INSERT INTO booking_handoff (booking_id,kind,expires_at) VALUES (?,?,?)`,
-			bookingID, p.HandoffKind, p.EndAt.Add(24*time.Hour).Unix()); err != nil {
+		if _, err = tx.ExecContext(ctx, `
+            INSERT INTO booking_handoff (booking_id,kind,expires_at,consent_version,consent_lang,consent_revision)
+            VALUES (?,?,?,?,?,CASE WHEN ?<>'' THEN 1 ELSE 0 END)`,
+			bookingID, p.HandoffKind, p.EndAt.Add(24*time.Hour).Unix(), p.ConsentVersion, p.ConsentLang, p.ConsentVersion); err != nil {
 			return nil, fmt.Errorf("booking: enqueue handoff: %w", err)
 		}
 	}
