@@ -195,7 +195,7 @@ func TestIndependentAppointmentReferences(t *testing.T) {
 func TestReferenceFailClosed(t *testing.T) {
 	d, db := designFixture(t)
 	msg := appointmentMessage(t, d, 24)
-	for _, change := range []string{"verified=0", "decision='deny'", "decision='withdrawn'", "evidence=' '", "checked_at=unixepoch()-301", "checked_at=unixepoch()+100", "expires_at=unixepoch()", "day_before=0", "email='other@example.invalid'"} {
+	for _, change := range []string{"verified=0", "decision='deny'", "decision='withdrawn'", "evidence=' '", "evidence=char(160,8203)", "evidence=char(1,2)", "checked_at=unixepoch()-301", "checked_at=unixepoch()+100", "expires_at=unixepoch()", "day_before=0", "email='other@example.invalid'"} {
 		if _, err := db.Exec(exampleGrant + ";UPDATE reference_grants SET " + change + ";"); err != nil {
 			t.Fatal(err)
 		}
@@ -217,6 +217,14 @@ func TestReferenceFailClosed(t *testing.T) {
 	other.EventTypeSlug = "unconfigured"
 	inspectAppointment(t, appointmentMessage(t, other, 24), false)
 	path := d.Design.permissions.path
+	if err := os.Chmod(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	inspectAppointment(t, msg, false)
+	if err := os.Chmod(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	inspectAppointment(t, msg, true)
 	if err := os.Chmod(path, 0644); err != nil {
 		t.Fatal(err)
 	}

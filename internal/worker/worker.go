@@ -411,7 +411,9 @@ func (w *Worker) sendReminder(ctx context.Context, payload string) error {
    SELECT EXISTS(SELECT 1 FROM bookings b JOIN users u ON u.id=b.host_id
     JOIN booking_attendees a ON a.booking_id=b.id AND a.is_organizer=1
     WHERE b.id=? AND b.status='confirmed' AND b.start_at=? AND b.payment_status IN ('none','paid')
-     AND u.notify_reminder=1 AND a.email=? AND u.email=? AND b.updated_at=? AND b.location_value IS ?)`,
+     AND u.notify_reminder=1 AND u.archived_at IS NULL
+     AND (SELECT count(*) FROM booking_attendees WHERE booking_id=b.id AND is_organizer=1)=1
+     AND a.email=? AND u.email=? AND b.updated_at=? AND b.location_value IS ?)`,
 			p.BookingID, p.StartAt, d.OrganizerEmail, d.HostEmail, changedAt, locVal).Scan(&current); err != nil {
 			return err
 		}

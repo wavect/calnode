@@ -139,8 +139,8 @@ func (s *SMTP) authForMethods(methods string) (smtp.Auth, error) {
 
 func (s *SMTP) Send(ctx context.Context, msg Message) error {
 	addr := net.JoinHostPort(s.connectHost, s.connectPort)
-	// Built before anything is dialed, so an unusable recipient costs no connection.
-	raw, err := s.buildRaw(msg)
+	// Reject unusable recipients before dialing, without issuing reference links.
+	_, err := recipientHeaders(msg.To)
 	if err != nil {
 		return err
 	}
@@ -222,6 +222,16 @@ func (s *SMTP) Send(ctx context.Context, msg Message) error {
 	if err != nil {
 		return fmt.Errorf("mailer: DATA: %w", err)
 	}
+	// A grant may expire or be withdrawn while the relay negotiates TLS,
+	// authenticates, or accepts the envelope. Check it at serialization time.
+	// On failure close the connection without a DATA terminator.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	raw, err := s.buildRaw(msg)
+	if err != nil {
+		return err
+	}
 	if _, err := wc.Write(raw); err != nil {
 		wc.Close() // #nosec G104 -- already returning a more specific error; nothing actionable on close error
 		return fmt.Errorf("mailer: write body: %w", err)
@@ -291,6 +301,28 @@ func messageIDDomainOK(d string) bool {
 	return true
 }
 
+func recipientHeaders(recipients []string) ([]string, error) {
+	// Validate and normalise To addresses so the To: header line is properly quoted.
+	// An address that does not parse is REFUSED rather than passed through: writing one
+	// verbatim is what would let a CR/LF inside it close the To: line and start a header
+	// of the attacker's choosing. net/smtp's Rcpt happens to reject CR/LF too, but that
+	// is one call away in the standard library and protects only this transport, so the
+	// guarantee is made here, where the header is actually assembled.
+	if len(recipients) == 0 {
+		return nil, fmt.Errorf("%w: message has no recipient", ErrInvalidRecipient)
+	}
+	toFormatted := make([]string, 0, len(recipients))
+	for i, addr := range recipients {
+		a, err := mail.ParseAddress(addr)
+		if err != nil {
+			return nil, fmt.Errorf("%w: recipient %d", ErrInvalidRecipient, i)
+		}
+		toFormatted = append(toFormatted, a.String())
+	}
+
+	return toFormatted, nil
+}
+
 func (s *SMTP) buildRaw(msg Message) ([]byte, error) {
 	msg.artwork.decorate(&msg)
 	from := mail.Address{Name: s.fromName, Address: s.from}
@@ -302,22 +334,9 @@ func (s *SMTP) buildRaw(msg Message) ([]byte, error) {
 	// and satisfying RFC 2047 at the same time.
 	subject := mime.QEncoding.Encode("utf-8", msg.Subject)
 
-	// Validate and normalise To addresses so the To: header line is properly quoted.
-	// An address that does not parse is REFUSED rather than passed through: writing one
-	// verbatim is what would let a CR/LF inside it close the To: line and start a header
-	// of the attacker's choosing. net/smtp's Rcpt happens to reject CR/LF too, but that
-	// is one call away in the standard library and protects only this transport, so the
-	// guarantee is made here, where the header is actually assembled.
-	if len(msg.To) == 0 {
-		return nil, fmt.Errorf("%w: message has no recipient", ErrInvalidRecipient)
-	}
-	toFormatted := make([]string, 0, len(msg.To))
-	for i, addr := range msg.To {
-		a, err := mail.ParseAddress(addr)
-		if err != nil {
-			return nil, fmt.Errorf("%w: recipient %d", ErrInvalidRecipient, i)
-		}
-		toFormatted = append(toFormatted, a.String())
+	toFormatted, err := recipientHeaders(msg.To)
+	if err != nil {
+		return nil, err
 	}
 
 	var buf bytes.Buffer

@@ -840,6 +840,11 @@ func (h *Handler) CreateBooking(w http.ResponseWriter, r *http.Request) {
 	// malformed-request messages ("start_at must be RFC3339") stay English, since those
 	// are reachable only by a broken client and read as API diagnostics, not UI copy.
 	loc := i18n.Resolve("", req.Language)
+	// The booking API may use a Simplified Chinese regional alias. Normalize
+	// it before validating the notice language or selecting a mail template.
+	if loc.Code == "zh" && i18n.Get(req.Language) != nil {
+		req.Language = loc.Code
+	}
 
 	if req.EventTypeSlug == "" || req.StartAt == "" || req.Name == "" || req.Email == "" {
 		h.writeError(w, http.StatusBadRequest, "event_type_slug, start_at, name, and email are required")
@@ -955,12 +960,21 @@ func (h *Handler) CreateBooking(w http.ResponseWriter, r *http.Request) {
 	var accepted *bool
 	if kind != "" && len(req.BookingConsent) > 0 && handoff.UnambiguousObject(rawBody) {
 		version, lang, accepted = h.handoff.Choice(req.BookingConsent)
-		// Require a recognized request locale before applying an offer fallback.
-		if i18n.Get(req.Language) == nil || lang != offerLanguage(loc.Code) {
+		// Other supported calendar locales see the English fallback offer.
+		expected := req.Language
+		if expected != "zh" && expected != "de" && expected != "es" && i18n.Get(expected) != nil {
+			expected = "en"
+		}
+		if lang != expected {
 			version, lang, accepted = "", "", nil
 		}
 	}
+	// Chinese reminders can be requested even when the booking UI falls back
+	// to English. Never infer the attendee language from a recording choice.
 	attendeeLocale := loc.Code
+	if (kind != "" || h.appointmentReminders[et.ID]) && req.Language == "zh" {
+		attendeeLocale = "zh"
+	}
 	b, err := h.bookingSvc.Create(r.Context(), booking.CreateParams{
 		HandoffKind:     kind,
 		ConsentAccepted: accepted,

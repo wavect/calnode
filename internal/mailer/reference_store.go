@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	_ "modernc.org/sqlite"
 )
@@ -54,6 +55,12 @@ func (s *referenceStore) issue(email, lang, kind string) string {
 	if err != nil || addr.Address != email || len(email) > 254 || strings.IndexFunc(email, func(r rune) bool { return r > 127 }) >= 0 {
 		return ""
 	}
+	// A replaceable database cannot be evidence of permission. Leave
+	// opt-outs available even when the directory policy has drifted.
+	parent, err := os.Lstat(filepath.Dir(s.path))
+	if err != nil || !parent.IsDir() || parent.Mode().Perm()&0077 != 0 {
+		return ""
+	}
 	email = strings.ToLower(email)
 	db := s.open()
 	if db == nil {
@@ -70,11 +77,12 @@ func (s *referenceStore) issue(email, lang, kind string) string {
 	now := time.Now().Unix()
 	// Count all normalized matches before checking the positive decision.
 	var matches, allowed int
+	var evidence string
 	err = tx.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(CASE WHEN purpose='appointment-references-v1' AND decision='allow' AND verified=1
- AND length(trim(evidence, char(9,10,11,12,13,32)))>0 AND checked_at BETWEEN ? AND ? AND expires_at>?
+ AND length(evidence) BETWEEN 1 AND 1024 AND checked_at BETWEEN ? AND ? AND expires_at>?
  AND CASE ? WHEN 'confirmation' THEN confirmation WHEN '24h' THEN day_before WHEN '1h' THEN hour_before ELSE 0 END = 1
- THEN 1 ELSE 0 END),0) FROM reference_grants WHERE email=? COLLATE NOCASE`, now-300, now, now, kind, email).Scan(&matches, &allowed)
-	if err != nil || matches != 1 || allowed != 1 {
+ THEN 1 ELSE 0 END),0),coalesce(max(substr(evidence,1,1024)),'') FROM reference_grants WHERE email=? COLLATE NOCASE`, now-300, now, now, kind, email).Scan(&matches, &allowed, &evidence)
+	if err != nil || matches != 1 || allowed != 1 || strings.IndexFunc(evidence, func(r rune) bool { return unicode.IsGraphic(r) && !unicode.IsSpace(r) }) < 0 {
 		return ""
 	}
 	var token [32]byte

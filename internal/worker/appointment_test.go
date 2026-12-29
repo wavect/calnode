@@ -103,7 +103,7 @@ func TestAppointmentReminderDelivery(t *testing.T) {
 		{"missing", "en", "Automated reminder", "check your invitation", 1},
 		{"unsafe", "en", "Automated reminder", "check your invitation", 1},
 		{"cancel", "en", "", "", 1}, {"stale", "en", "", "", 24}, {"moved back", "en", "", "", 1}, {"late", "en", "", "", 1}, {"past", "en", "", "", 1},
-		{"host off", "en", "", "", 24}, {"profile off", "en", "", "", 1}, {"unpaid", "en", "", "", 1},
+		{"duplicate booker", "en", "", "", 1}, {"archived host", "de", "", "", 24}, {"host off", "en", "", "", 24}, {"profile off", "en", "", "", 1}, {"unpaid", "en", "", "", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db, svc := setup(t)
@@ -130,6 +130,10 @@ func TestAppointmentReminderDelivery(t *testing.T) {
 			}
 			// For the 1h case the worker also sees a missed 24h job. It must not catch up.
 			switch tc.name {
+			case "duplicate booker":
+				exec("INSERT INTO booking_attendees(id,booking_id,name,email,is_organizer) VALUES('b','bk','Other','other@example.invalid',1)")
+			case "archived host":
+				exec("UPDATE users SET archived_at=CURRENT_TIMESTAMP")
 			case "host off":
 				exec("UPDATE users SET notify_reminder=0")
 			case "cancel":
