@@ -240,10 +240,10 @@ func (h *Handler) reconcileCreations(ctx context.Context, gc *calendar.Service) 
 				autoGenMeet = providerMintsPlatform(m.locationType, provider)
 			}
 		}
-		loc := i18n.Get(m.orgLocale) // nil (→ English) if empty/unrecognized; i18n.Locale.T handles nil safely
+		loc := i18n.BookingLocale(m.orgLocale) // nil (→ English) if empty/unrecognized; i18n.Locale.T handles nil safely
 		eventID, link, calID, provider, err := gc.CreateEvent(ctx, m.userID, calendar.CreateEventParams{
 			Summary:        loc.Tf("calendar_event_summary", m.etName, m.orgName),
-			Description:    loc.Tf("calendar_event_booking_id", m.bookingID),
+			Description:    h.inviteDescription(ctx, m.bookingID, loc),
 			Location:       m.bookingLoc,
 			Start:          start,
 			End:            end,

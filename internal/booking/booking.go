@@ -76,7 +76,10 @@ type Answer struct {
 
 // CreateParams is the input to Service.Create.
 type CreateParams struct {
-	EventTypeID string
+	ConsentVersion, ConsentLang string
+	ConsentAccepted             *bool  // nil means absent, false means explicitly declined
+	HandoffKind                 string // set only by server configuration, never by the booker
+	EventTypeID                 string
 	// HostIDs are the candidate hosts. For RoutingMode "round_robin" Create picks
 	// ONE free candidate (least-loaded for this event type; the slice order breaks
 	// ties). For any other mode every candidate must be free and host_id is set to

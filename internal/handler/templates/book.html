@@ -241,6 +241,18 @@ body {
           {{end}}
         </div>
         {{end}}
+        {{with .ConsentOffer}}
+        <fieldset class="booking-choice" id="booking-choice" lang="{{.Lang}}" aria-describedby="recording-details" data-version="{{.Version}}" data-lang="{{.Lang}}">
+          <legend>{{.Label}}</legend>
+          <p id="recording-details">{{.Details}} <a href="{{.PrivacyURL}}" target="_blank" rel="noopener noreferrer">{{.PrivacyLabel}}</a></p>
+          <div class="booking-options">
+            <label><input type="radio" name="recording-choice" value="yes" required autocomplete="off">{{.YesLabel}}</label>
+            <label><input type="radio" name="recording-choice" value="no" required autocomplete="off">{{.NoLabel}}</label>
+          </div>
+        </fieldset>
+        {{else}}
+        {{with .HandoffNotice}}<p class="hint notice-hint" data-meeting-notice>{{.Text}} <a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Label}}</a></p>{{end}}
+        {{end}}
         <p id="form-error" class="form-error" role="alert"></p>
         <button type="submit" id="submit-btn" class="btn-primary">{{call .T "confirm_booking"}}</button>
       </form>
@@ -254,7 +266,8 @@ body {
       <div class="confirm-view">
         <h3>{{call .T "booking_confirmed"}}</h3>
         <p class="when" id="confirm-time"></p>
-        <p class="sub">{{call .T "confirmation_email_sent"}}</p>
+        <p class="sub"></p>
+        {{with .HandoffNotice}}<p class="hint notice-hint" data-meeting-notice>{{.Text}} <a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Label}}</a></p>{{end}}
       </div>
     </div>
 
@@ -272,6 +285,15 @@ body {
 (function () {
   'use strict';
 
+  {{if .Receipt}}
+  {{.ReceiptJS}}
+  const panel = {{.Receipt}};
+  let clearReceipt;
+  window.addEventListener('pagehide', () => {
+    viewVersion++;
+    if (clearReceipt) { clearReceipt(); clearReceipt = null; }
+  });
+  {{end}}
   const SLUG     = "{{.Slug}}";
   const MAX_DAYS = {{.MaxFutureDays}};
   const PRICE_CENTS = {{.PriceCents}};
@@ -364,7 +386,10 @@ body {
   }
   function toDateStr(y, m, d) { return `${y}-${pad(m+1)}-${pad(d)}`; }
 
+  let viewVersion = 0;
   function showView(id) {
+    viewVersion++;
+    {{if .Receipt}}if (clearReceipt) { clearReceipt(); clearReceipt = null; }{{end}}
     ['slots-view', 'form-view', 'confirm-view'].forEach(v =>
       $(v).classList.toggle('hidden', v !== id)
     );
@@ -662,6 +687,7 @@ body {
     if (i < 0 || i >= slotsCache.length) return;
     if (slotsCache[i].taken) return; // never bookable, whatever route got us here
     pickedSlot = slotsCache[i];
+    refreshChoice();
     renderHosts(pickedSlot.host_ids);
     document.querySelectorAll('.slot-btn').forEach(b =>
       b.classList.toggle('sel', Number(b.dataset.i) === i)
@@ -674,6 +700,19 @@ body {
   $('cal-back-btn').addEventListener('click', () => setStep('cal'));
 
   // ── Booking form ──────────────────────────────────────────────────────────
+  const choice = $('booking-choice');
+  function refreshChoice() {
+    document.querySelectorAll('[data-meeting-notice]').forEach(n => { n.hidden = !!$('f-phone')?.value.trim(); });
+    if (!choice) return;
+    choice.querySelectorAll('input').forEach(radio => { radio.checked = false; });
+    choice.hidden = choice.disabled = !!$('f-phone')?.value.trim();
+  }
+  $('f-phone')?.addEventListener('input', refreshChoice);
+  if (choice) {
+    $('f-email').addEventListener('input', refreshChoice);
+    window.addEventListener('pageshow', refreshChoice);
+    refreshChoice();
+  }
   $('booking-form').addEventListener('submit', async e => {
     e.preventDefault();
     if (!pickedSlot) return;
@@ -684,6 +723,17 @@ body {
     if (!form.name.value.trim() || !form.email.value.trim()) {
       errEl.textContent = t('required_fields_error');
       return;
+    }
+
+    let decision;
+    if (choice && !form.elements.phone?.value.trim()) {
+      if (choice.disabled) refreshChoice();
+      const selected = choice.querySelector('input:checked');
+      if (!selected) {
+        choice.querySelector('input').reportValidity();
+        return;
+      }
+      decision = { accepted: selected.value === 'yes', notice_version: choice.dataset.version, lang: choice.dataset.lang };
     }
 
     // Collect intake question answers and validate required fields.
@@ -710,6 +760,7 @@ body {
       answers.push({ question_id: el.dataset.qid, value });
     }
 
+    const submittedView = viewVersion;
     btn.disabled = true; btn.textContent = t('confirming'); errEl.textContent = '';
 
     try {
@@ -722,13 +773,18 @@ body {
           name: form.name.value.trim(),
           email: form.email.value.trim(),
           phone: form.elements.phone?.value.trim() || "",
+          booking_consent: decision,
           timezone: TZ,
-          language: LOCALE,
+          language: new URLSearchParams(location.search).get("lang") === "zh" ? "zh" : LOCALE,
           hp_extra: form.hp_extra.value,
           answers,
         }),
       });
 
+      if (submittedView !== viewVersion) {
+        btn.disabled = false; btn.textContent = t('confirm_booking');
+        return;
+      }
       if (r.status === 409) {
         errEl.textContent = t('slot_taken_error');
         const ds = toDateStr(pickedDate.getFullYear(), pickedDate.getMonth(), pickedDate.getDate());
@@ -751,6 +807,10 @@ body {
       // matters for round-robin 'even', and includes any optional Group hosts who
       // joined). Falls back to the slot's best-effort face if the body is unusable.
       const booked = await r.json().catch(() => null);
+      if (submittedView !== viewVersion) {
+        btn.disabled = false; btn.textContent = t('confirm_booking');
+        return;
+      }
       // Paid event types: the server holds the slot and returns a Stripe Checkout URL —
       // redirect there to pay. The booking is confirmed by webhook once payment completes.
       if (booked && booked.checkout_url) { window.location.href = booked.checkout_url; return; }
@@ -761,6 +821,16 @@ body {
 
       $('confirm-time').textContent = `${fmtDate(pickedDate)} · ${fmtTime(pickedSlot.start)}`;
       showView('confirm-view');
+      {{if .Receipt}}
+      if (r.status === 201 && !r.headers.has('Idempotency-Replayed')) {
+        clearReceipt = addReceipt(cardEl, panel, booked, pickedSlot, EVENT_NAME, TZ, () => {
+          showView('slots-view');
+          setStep('cal');
+          refreshChoice();
+          cardEl.querySelector('.cd.sel')?.focus();
+        });
+      }
+      {{end}}
 
       if (window.__CALNODE_DL && typeof calnodePush === 'function') {
         var dlAnswers = {};

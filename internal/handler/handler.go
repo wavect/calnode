@@ -12,6 +12,7 @@ import (
 
 	"github.com/calnode/calnode/internal/booking"
 	"github.com/calnode/calnode/internal/calendar"
+	"github.com/calnode/calnode/internal/handoff"
 	"github.com/calnode/calnode/internal/livekit"
 	"github.com/calnode/calnode/internal/llm"
 	"github.com/calnode/calnode/internal/mailer"
@@ -21,6 +22,10 @@ import (
 )
 
 type Handler struct {
+	receipts             *receiptPack
+	appointmentReminders map[string]bool
+
+	handoff           handoff.Config
 	db                *sql.DB
 	logger            *slog.Logger
 	bookingSvc        *booking.Service
@@ -53,6 +58,9 @@ type Handler struct {
 	demoMu            sync.RWMutex
 	demoNextResetAt   time.Time
 }
+
+// SetAppointmentReminders selects event type IDs at startup, independently of any recording settings.
+func (h *Handler) SetAppointmentReminders(ids map[string]bool) { h.appointmentReminders = ids }
 
 // SetLiveKit swaps the active LiveKit client (nil disables built-in video rooms).
 // Hot-reloadable from the LiveKit settings page.

@@ -8,9 +8,16 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/calnode/calnode/internal/handoff"
 )
 
 type Config struct {
+	BookingReceiptFile       string
+	AppointmentReminderSlugs []string
+
+	Handoff        handoff.Config
+	handoffErr     error
 	Port           string
 	DatabaseURL    string
 	EncryptionKey  string // platform secret (KEK input); vault derives the real AES key
@@ -131,9 +138,11 @@ func Load() *Config {
 		ZoomClientID:     getEnv("ZOOM_CLIENT_ID", ""),
 		ZoomClientSecret: getEnv("ZOOM_CLIENT_SECRET", ""),
 
-		EmbedAllowedOrigins: splitCSV(getEnv("EMBED_ALLOWED_ORIGINS", "")),
-		DataDir:             getEnv("DATA_DIR", "data"),
-		TrustedProxyCIDRs:   splitCSV(getEnv("TRUSTED_PROXY_CIDRS", "")),
+		BookingReceiptFile:       os.Getenv("BOOKING_RECEIPT_FILE"),
+		AppointmentReminderSlugs: splitCSV(os.Getenv("APPOINTMENT_REMINDER_SLUGS")),
+		EmbedAllowedOrigins:      splitCSV(getEnv("EMBED_ALLOWED_ORIGINS", "")),
+		DataDir:                  getEnv("DATA_DIR", "data"),
+		TrustedProxyCIDRs:        splitCSV(getEnv("TRUSTED_PROXY_CIDRS", "")),
 		// Space-separated, not comma: the value goes into a CSP source list verbatim, so
 		// it reads the same in the env var as it does in the header.
 		FrameAncestors: strings.Fields(getEnv("FRAME_ANCESTORS", "")),
@@ -149,6 +158,7 @@ func Load() *Config {
 	cfg.DemoMode = getBool("DEMO_MODE", false)
 	cfg.DemoResetInterval = getDuration("DEMO_RESET_INTERVAL", 30*time.Minute)
 
+	cfg.Handoff, cfg.handoffErr = handoff.Load()
 	return cfg
 }
 
@@ -160,6 +170,12 @@ func Load() *Config {
 // UI would end up MORE embeddable than with the setting unset, and nothing in the
 // response would say so.
 func (c *Config) Validate() error {
+	if c.handoffErr != nil {
+		return c.handoffErr
+	}
+	if c.DemoMode && c.Handoff.Dir != "" {
+		return fmt.Errorf("booking handoff cannot run in demo mode")
+	}
 	for _, origin := range c.FrameAncestors {
 		if err := validFrameAncestor(origin); err != nil {
 			return fmt.Errorf("FRAME_ANCESTORS: %w", err)

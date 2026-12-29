@@ -18,6 +18,7 @@
   'use strict';
   if (window.customElements && customElements.get('calnode-booking')) return;
 
+  /* receipt-renderer */
   var SELF = document.currentScript;
   var BASE = SELF ? new URL(SELF.src).origin : window.location.origin;
 
@@ -78,6 +79,18 @@
   var SVG_X = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>';
   var SVG_SPARK = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 4.8L18.7 9.7l-4.8 1.9L12 16.4l-1.9-4.8L5.3 9.7l4.8-1.9L12 3z"/></svg>';
   var SVG_CHEV2 = '<svg class="asst-link-arrow" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="13 17 18 12 13 7"/><polyline points="6 17 11 12 6 7"/></svg>';
+
+  // An old, incomplete or malformed offer must leave legacy booking usable.
+  function validOffer(o) {
+    if (!o || !['en', 'de', 'es', 'zh'].includes(o.lang) ||
+        !['notice_version', 'label', 'details', 'yes_label', 'no_label', 'privacy_url', 'privacy_label'].every(function (key) {
+          return typeof o[key] === 'string' && o[key].trim();
+        }) || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,60}-v2$/.test(o.notice_version)) return false;
+    try {
+      var u = new URL(o.privacy_url);
+      return u.protocol === 'https:' && !u.username && !u.password && !u.search;
+    } catch (_) { return false; }
+  }
 
   function el(tag, attrs, kids) {
     var n = document.createElement(tag);
@@ -208,7 +221,12 @@
       }
       this.load();
     }
-    disconnectedCallback() { if (this._ro) this._ro.disconnect(); }
+    disconnectedCallback() {
+      if (this._ro) this._ro.disconnect();
+      if (this.clearReceipt) this.clearReceipt();
+      this.clearReceipt = null;
+      this.pendingSubmission = null;
+    }
 
     async load() {
       this.wrap.innerHTML = '';
@@ -217,7 +235,7 @@
       this.wrap.appendChild(el('div', { class: 'loading', text: 'Loading…' }));
       try {
         var lang = langOverride(this);
-        var publicPath = '/v1/event-types/' + encodeURIComponent(this.slug) + '/public' + (lang ? '?lang=' + encodeURIComponent(lang) : '');
+        var publicPath = '/v1/event-types/' + encodeURIComponent(this.slug) + '/public?receipt=1' + (lang ? '&lang=' + encodeURIComponent(lang) : '');
         var r = await Promise.all([
           api(publicPath),
           api('/v1/event-types/' + encodeURIComponent(this.slug) + '/questions'),
@@ -226,6 +244,7 @@
         this.style.setProperty('--booking-accent', this.info.booking_accent || '#111827');
         this.style.setProperty('--booking-accent-text', this.info.booking_accent_foreground || '#ffffff');
         this.locale = this.info.locale || '';
+        this.bookingLanguage = lang === 'zh' ? 'zh' : this.locale;
         this.i18n = this.info.i18n || {};
         this.dow = dowLabels(this.locale);
         this.setAttribute('lang', this.locale || 'en'); // accessibility: announce the resolved language
@@ -622,12 +641,46 @@
         form.appendChild(field);
         qInputs.push({ q: q, inp: inp });
       });
+      var offer = this.info.booking_consent;
+      var choice;
+      var expectedLang = ['en','de','es','zh'].includes(this.bookingLanguage) ? this.bookingLanguage : 'en';
+      if (this.info.location_type === 'google_meet' && this.info.price_cents === 0 && validOffer(offer) && offer.lang === expectedLang) {
+        var option = function (value, label) {
+          var radio = el('input', { type: 'radio', name: 'recording-choice', value: value, required: 'required', autocomplete: 'off' });
+          return el('label', {}, [radio, document.createTextNode(label)]);
+        };
+        choice = el('fieldset', { class: 'booking-choice', lang: offer.lang, 'aria-describedby': 'recording-details' }, [
+          el('legend', { text: offer.label }),
+          el('p', { id: 'recording-details', text: offer.details + ' ' }, [
+            el('a', { href: offer.privacy_url, text: offer.privacy_label, target: '_blank', rel: 'noopener noreferrer' }),
+          ]),
+          el('div', { class: 'booking-options' }, [option('yes', offer.yes_label), option('no', offer.no_label)]),
+        ]);
+        form.appendChild(choice);
+        var refreshChoice = function () {
+          choice.querySelectorAll('input').forEach(function (radio) { radio.checked = false; });
+          choice.hidden = choice.disabled = !!phone.value.trim();
+        };
+        phone.addEventListener('input', refreshChoice);
+        email.addEventListener('input', refreshChoice);
+        refreshChoice();
+      }
       var errBox = el('p', { class: 'form-error' });
       var cta = el('button', { class: 'btn-primary', type: 'submit', text: t(this.i18n, 'confirm_booking') });
       form.appendChild(errBox); form.appendChild(cta);
       form.addEventListener('submit', function (e) {
         e.preventDefault();
         errBox.textContent = '';
+        var decision;
+        if (choice && !phone.value.trim()) {
+          if (choice.disabled) refreshChoice();
+          var selected = choice.querySelector('input:checked');
+          if (!selected) {
+            choice.querySelector('input').reportValidity();
+            return;
+          }
+          decision = { accepted: selected.value === 'yes', notice_version: offer.notice_version, lang: offer.lang };
+        }
         cta.disabled = true; cta.textContent = t(self.i18n, 'confirming');
         var answers = [];
         qInputs.forEach(function (x) {
@@ -640,12 +693,20 @@
             answers.push({ question_id: x.q.id, value: x.inp.value });
           }
         });
+        // Track the attempt without retaining a detached form or its fields.
+        var attempt = {};
+        self.pendingSubmission = attempt;
         fetch(BASE + '/v1/bookings', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ event_type_slug: self.slug, start_at: slot.start, name: name.value.trim(), email: email.value.trim().toLowerCase(), phone: phone.value.trim(), timezone: TZ, language: self.locale, hp_extra: hp.value, answers: answers }),
+          body: JSON.stringify({ event_type_slug: self.slug, start_at: slot.start, name: name.value.trim(), email: email.value.trim().toLowerCase(), phone: phone.value.trim(), timezone: TZ, language: self.bookingLanguage, hp_extra: hp.value, answers: answers,
+            booking_consent: decision,
+          }),
         }).then(function (r) {
-          return r.json().then(function (data) { return { ok: r.ok, status: r.status, data: data }; });
+          return r.json().then(function (data) { return { ok: r.ok, status: r.status, data: data, replay: r.headers.has('Idempotency-Replayed') }; });
         }).then(function (res) {
+          // A closed popup or a different form must not regain the old receipt.
+          if (!form.isConnected || self.state.slot !== slot || self.pendingSubmission !== attempt) return;
+          self.pendingSubmission = null;
           // 409 = the slot went while the form was open. Substitute our own translated
           // copy, matching book.html/manage.html — this is the most common booking
           // failure, and it used to surface the API's raw English message here.
@@ -658,6 +719,18 @@
           // there (top window, so it isn't trapped in the host page's frame).
           if (res.data && res.data.checkout_url) { (window.top || window).location.href = res.data.checkout_url; return; }
           self.state.view = 'confirm'; self.render();
+          var panel = self.info.receipt_panel;
+          if (res.status === 201 && !res.replay && self.info.price_cents === 0 && panel && panel.lang === self.bookingLanguage) {
+            self.clearReceipt = addReceipt(self.card, panel, res.data, slot, self.info.name, TZ, function () {
+              self.clearReceipt = null;
+              self.state.day = null;
+              self.state.slot = null;
+              self.state.view = 'pick';
+              self.render();
+              var first = self.card.querySelector('.cd.available');
+              if (first) first.focus();
+            });
+          }
           self.dispatchEvent(new CustomEvent('calnode:booked', { bubbles: true, composed: true, detail: res.data }));
         }).catch(function (err) {
           errBox.textContent = err.message || t(self.i18n, 'booking_failed_error');
@@ -673,7 +746,6 @@
         el('div', { class: 'confirm-view' }, [
           el('h3', { text: t(this.i18n, 'booking_confirmed') }),
           el('p', { class: 'when', text: shortDay(slot.start, this.locale) + ' · ' + timeLabel(slot.start, this.locale) }),
-          el('p', { class: 'sub', text: t(this.i18n, 'confirmation_email_sent') }),
         ]),
       ]);
     }

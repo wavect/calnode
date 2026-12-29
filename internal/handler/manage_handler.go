@@ -169,13 +169,10 @@ func (h *Handler) ManagePage(w http.ResponseWriter, r *http.Request) {
 // template. loc is the request's already-resolved locale — the caller resolves it (a DB
 // read for the operator's fallback setting), so this doesn't redundantly re-resolve it.
 func (h *Handler) renderManage(w http.ResponseWriter, r *http.Request, data managePageData, loc *i18n.Locale) {
-	track := h.loadTrackingSettings(r.Context())
-	dlFields, _ := json.Marshal(track.DataLayerFields)
-	data.HeadHTML = template.HTML(track.HeadHTML) // #nosec G203 -- admin-only "code injection" feature (Settings -> Tracking); intentionally raw, documented, gated by requireAdmin on the settings endpoint
-	data.DataLayerEnabled = track.DataLayerEnabled
-	data.DataLayerFields = template.JS(dlFields) // #nosec G203 -- json.Marshal output, which escapes <,>,& by default; safe for embedding in a <script> block
-	data.GTMContainerID = track.GTMContainerID
-	data.GA4MeasurementID = track.GA4MeasurementID
+	// The request URL contains a private booking-management token. Never
+	// give analytics or injected scripts access to it, even on an expired page.
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	brand := h.loadBranding(r.Context())
 	data.BusinessName = brand.BusinessName
 	data.LogoURL = brand.LogoURL
@@ -195,7 +192,7 @@ func (h *Handler) renderManage(w http.ResponseWriter, r *http.Request, data mana
 
 	h.persistLangOverride(w, r)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Security-Policy", publicCSP(track))
+	w.Header().Set("Content-Security-Policy", strictPublicCSP)
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Vary", "Accept-Language, Cookie") // see the same header in book.go's BookPage
@@ -290,6 +287,16 @@ func (h *Handler) rescheduleSideEffects(bCopy booking.Booking, capturedEtID stri
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
+	if !h.currentNotification(ctx, &bCopy) {
+		return
+	}
+	// Schedule before calendar and mail work can consume the deadline.
+	if h.appointmentReminders[capturedEtID] {
+		if err := h.enqueueBookingReminders(ctx, capturedEtID, bCopy.ID, bCopy.StartAt); err != nil {
+			h.logger.Error("reschedule: replace appointment reminders", "error", err, "booking_id", bCopy.ID)
+		}
+	}
+
 	// LiveKit join URLs expire with the original meeting: re-mint them first so the
 	// email data loaded below, the manage page, and the stored record all carry
 	// links valid past the new end (#98). Same room, new expiry.
@@ -301,6 +308,7 @@ func (h *Handler) rescheduleSideEffects(bCopy booking.Booking, capturedEtID stri
 		return
 	}
 	d.BaseURL = h.publicURL()
+	d.Notice = h.handoffNotice(ctx, bCopy.ID, d.LocaleCode())
 	d.PreviousStartAt = previousStart
 	d.PreviousEndAt = previousEnd
 	h.applyBranding(ctx, &d)
@@ -310,6 +318,9 @@ func (h *Handler) rescheduleSideEffects(bCopy booking.Booking, capturedEtID stri
 	// Update the Zoom meeting time too (the join URL is unchanged).
 	h.rescheduleZoomMeeting(ctx, &bCopy)
 
+	if !h.currentNotification(ctx, &bCopy) {
+		return
+	}
 	// Rotate the token so the original confirmation-email link is invalidated.
 	if tok, err := h.bookingSvc.RotateManageToken(ctx, bCopy.ID); err == nil {
 		d.ManageURL = h.publicURL() + "/manage/" + tok
@@ -321,18 +332,18 @@ func (h *Handler) rescheduleSideEffects(bCopy booking.Booking, capturedEtID stri
 	var msgNote, subjNote sql.NullString
 	_ = h.db.QueryRowContext(ctx, `SELECT msg_reschedule, subj_reschedule FROM event_types WHERE id = ?`, capturedEtID).
 		Scan(&msgNote, &subjNote)
-	if msgNote.Valid {
+	if msgNote.Valid && !(h.appointmentReminders[capturedEtID] && msgNote.String == defaultMsgReschedule) {
 		d.CustomNote = msgNote.String
 	}
 	if subjNote.Valid {
 		d.SubjectOverride = subjNote.String
 	}
-	if prefs.NotifyReschedule {
+	if prefs.NotifyReschedule && h.currentNotification(ctx, &bCopy) {
 		if err := mailer.SendRescheduleToAttendee(ctx, h.mailer, d); err != nil {
 			h.logger.Error("reschedule email (attendee)", "error", err, "booking_id", bCopy.ID)
 		}
 	}
-	if prefs.NotifyHostReschedule {
+	if prefs.NotifyHostReschedule && h.currentNotification(ctx, &bCopy) {
 		hd := d
 		h.applyHostInvite(ctx, &hd, bCopy.InviteDelivery, bCopy.HostID)
 		if err := mailer.SendRescheduleToHost(ctx, h.mailer, hd); err != nil {
@@ -357,6 +368,9 @@ func (h *Handler) rescheduleSideEffects(bCopy booking.Booking, capturedEtID stri
 		}
 	}
 
+	if h.appointmentReminders[capturedEtID] {
+		return
+	}
 	if err := h.replaceReminderJobs(ctx, bCopy.ID, capturedEtID, bCopy.StartAt); err != nil {
 		h.logger.Error("reschedule: replace reminder jobs", "error", err, "booking_id", bCopy.ID)
 	}

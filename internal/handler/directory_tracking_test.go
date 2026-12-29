@@ -60,8 +60,8 @@ func TestDirectoryPages_headHTMLAndCSP(t *testing.T) {
 			manageReq.SetPathValue("token", "invalid")
 			h.ManagePage(manageRec, manageReq)
 			wantCSP := bookRec.Header().Get("Content-Security-Policy")
-			if bookRec.Code != http.StatusOK || manageRec.Code != http.StatusOK || wantCSP == "" || manageRec.Header().Get("Content-Security-Policy") != wantCSP {
-				t.Fatal("booking/manage CSP baseline missing or inconsistent")
+			if bookRec.Code != http.StatusOK || manageRec.Code != http.StatusOK || wantCSP == "" || manageRec.Header().Get("Content-Security-Policy") != strictCSP {
+				t.Fatal("missing booking policy or private management page accepted tracking origins")
 			}
 			if tc.strict && wantCSP != strictCSP {
 				t.Fatalf("empty settings must preserve strict CSP: %q", wantCSP)
@@ -84,7 +84,7 @@ func TestDirectoryPages_headHTMLAndCSP(t *testing.T) {
 						t.Fatalf("incomplete directory: %d — %.200s", rec.Code, body)
 					}
 					if got := rec.Header().Get("Content-Security-Policy"); got != wantCSP {
-						t.Errorf("CSP = %q; want booking/manage policy %q", got, wantCSP)
+						t.Errorf("CSP = %q; want public booking policy %q", got, wantCSP)
 					}
 					headStart, headEnd := strings.Index(body, "<head>"), strings.Index(body, "</head>")
 					if headStart < 0 || headEnd <= headStart {

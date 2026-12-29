@@ -163,10 +163,10 @@ func (h *Handler) ReassignBooking(w http.ResponseWriter, r *http.Request) {
 					h.logger.Error("reassign: delete old calendar event", "error", err, "booking_id", bCopy.ID)
 				}
 			}
-			loc := i18n.Get(orgLocale) // nil (→ English) if empty/unrecognized; i18n.Locale.T handles nil safely
+			loc := i18n.BookingLocale(orgLocale) // nil (→ English) if empty/unrecognized; i18n.Locale.T handles nil safely
 			newEventID, _, newCalID, newProvider, err := gc.CreateEvent(ctx, newHostID, calendar.CreateEventParams{
 				Summary:        loc.Tf("calendar_event_summary", etName, orgName),
-				Description:    loc.Tf("calendar_event_booking_id", bCopy.ID),
+				Description:    h.inviteDescription(ctx, bCopy.ID, loc),
 				Location:       bCopy.LocationValue, // keep the existing Meet link (don't mint a new one)
 				Start:          bCopy.StartAt,
 				End:            bCopy.EndAt,

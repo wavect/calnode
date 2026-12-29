@@ -9,11 +9,13 @@ import (
 	"text/template"
 	"time"
 
+	"github.com/calnode/calnode/internal/handoff"
 	"github.com/calnode/calnode/internal/i18n"
 )
 
 // BookingData carries all the information needed to render booking emails.
 type BookingData struct {
+	Notice             *handoff.Notice // informational notice only, never evidence of consent
 	BookingID          string
 	EventTypeName      string
 	EventTypeSlug      string
@@ -28,10 +30,12 @@ type BookingData struct {
 	PreviousEndAt      time.Time
 	LocationValue      string
 	CancellationReason string
-	ManageURL          string // manage link (reschedule/cancel), set at booking creation
-	BaseURL            string
-	CustomNote         string // optional host-configured note appended to the email body
-	SubjectOverride    string // optional per-event-type custom subject; falls back to the default when empty
+	// Host-only links may appear in a direct message but never in a forwardable calendar.
+	PrivateHostURL  string
+	ManageURL       string // manage link (reschedule/cancel), set at booking creation
+	BaseURL         string
+	CustomNote      string // optional host-configured note appended to the email body
+	SubjectOverride string // optional per-event-type custom subject; falls back to the default when empty
 	// AttachICS attaches an iCalendar invite to the attendee's email — set by the
 	// handler when the host has no Google destination calendar (so Google isn't already
 	// inviting the attendee, which would duplicate), or when the booking's invites are
@@ -136,12 +140,15 @@ func (d BookingData) BannerOpacityCSS() string {
 // "lun 22 jun 2026, 21:00 – 21:20 NZST" (Spanish, 24h clock).
 func (d BookingData) WhenFmt() string {
 	tzLoc, err := time.LoadLocation(d.OrganizerTimezone)
-	if err != nil {
+	if err != nil || tzLoc == time.Local {
 		tzLoc = time.UTC
 	}
 	l := d.locale()
 	start, end := d.StartAt.In(tzLoc), d.EndAt.In(tzLoc)
-	return l.FormatDateTime(start) + " – " + l.FormatTimeOfDay(end) + " " + end.Format("MST")
+	if start.YearDay() != end.YearDay() || start.Format("-07:00") != end.Format("-07:00") {
+		return d.StartFmt() + " – " + d.EndFmt()
+	}
+	return l.FormatDateTime(start) + " – " + l.FormatTimeOfDay(end) + " " + end.Format("MST (UTC-07:00)")
 }
 
 // StartFmt returns StartAt formatted in the organizer's timezone and resolved locale.
@@ -170,20 +177,29 @@ func (d BookingData) subjectOr(def string) string {
 
 func inTZ(t time.Time, tz string, l *i18n.Locale) string {
 	tzLoc, err := time.LoadLocation(tz)
-	if err != nil {
+	if err != nil || tzLoc == time.Local {
 		tzLoc = time.UTC
 	}
 	tt := t.In(tzLoc)
-	return l.FormatDateTime(tt) + " " + tt.Format("MST")
+	return l.FormatDateTime(tt) + " " + tt.Format("MST (UTC-07:00)")
+}
+
+func (d BookingData) withNotice(description string) string {
+	if n := d.Notice; n != nil {
+		return description + "\n\n" + n.String()
+	}
+	return description
+}
+
+func (d BookingData) InviteDescription() string {
+	return d.withNotice(d.Tf("calendar_event_booking_id", d.BookingID))
 }
 
 // calDetails is the shared "add to calendar" description for the link builders.
 func (d BookingData) calDetails() string {
-	s := d.Tf("email_booking_with", d.HostName)
-	if d.ManageURL != "" {
-		s += "\n" + d.T("email_manage_this_booking") + " " + d.ManageURL
-	}
-	return s
+	// Calendar URLs are sent to providers and ICS files may be forwarded.
+	// A manage token belongs only in the booker's direct message.
+	return d.withNotice(d.Tf("email_booking_with", d.HostName))
 }
 
 // GoogleCalURL builds an "Add to Google Calendar" template link for the booking.
@@ -240,11 +256,15 @@ func SendConfirmationToHost(ctx context.Context, m Mailer, d BookingData) error 
 	}
 	d.HideManageLink = true
 	d.Locale = nil // host emails stay English regardless of the attendee's locale — see BookingData.Locale
+	direct := d
+	if d.PrivateHostURL != "" {
+		direct.LocationValue = d.PrivateHostURL
+	}
 	msg := Message{
 		To:      []string{d.HostEmail},
 		Subject: "New booking: " + d.EventTypeName + " with " + d.OrganizerName,
-		Text:    render(confirmHostTmpl, d),
-		HTML:    renderHTML(htmlConfirmHost, d),
+		Text:    render(confirmHostTmpl, direct),
+		HTML:    renderHTML(htmlConfirmHost, direct),
 	}
 	if d.AttachICS {
 		msg.Attachments = []Attachment{icsAttachment(d, "REQUEST")}
@@ -447,12 +467,11 @@ var confirmOrgTmpl = template.Must(template.New("confirm-org").Parse(
   {{.T "email_calendar_outlook"}}: {{.OutlookCalURL}}
 
 {{.Tf "email_booking_reference" .BookingID}}
-{{if .ManageURL}}
+{{with .Notice}}
+{{.}}
+{{end}}{{if .ManageURL}}
 {{.T "email_manage_link_intro"}}
 {{.ManageURL}}
-{{else}}
-{{.T "email_cancel_link_intro"}}
-{{.BaseURL}}/book/{{.EventTypeSlug}}
 {{end}}{{if .CustomNote}}
 ---
 {{.CustomNote}}
@@ -529,7 +548,9 @@ var rescheduleOrgTmpl = template.Must(template.New("reschedule-org").Parse(
   {{.T "email_calendar_outlook"}}: {{.OutlookCalURL}}
 
 {{.Tf "email_booking_reference" .BookingID}}
-{{if .ManageURL}}
+{{with .Notice}}
+{{.}}
+{{end}}{{if .ManageURL}}
 {{.T "email_manage_link_intro_reschedule"}}
 {{.ManageURL}}
 {{end}}{{if .CustomNote}}

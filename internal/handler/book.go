@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/calnode/calnode/internal/handoff"
 	"github.com/calnode/calnode/internal/i18n"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
@@ -44,6 +45,10 @@ type bookQuestion struct {
 }
 
 type bookPageData struct {
+	Receipt          *receiptPanel
+	ReceiptJS        template.JS
+	HandoffNotice    *handoff.Notice
+	ConsentOffer     *handoff.Offer
 	PhoneChoice      bool
 	AccentColor      string
 	AccentForeground string
@@ -407,7 +412,7 @@ func (h *Handler) PublicEventType(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	h.writeJSON(w, http.StatusOK, map[string]any{
+	response := map[string]any{
 		"slug":             slug,
 		"name":             name,
 		"description":      description,
@@ -440,7 +445,22 @@ func (h *Handler) PublicEventType(w http.ResponseWriter, r *http.Request) {
 		"banner_url":         abs(brand.BannerURL),
 		"locale":             loc.Code,
 		"i18n":               json.RawMessage(i18nJSON),
-	})
+	}
+	if h.handoffKind(&bookableEventType{ID: etID, PriceCents: priceCents, LocationType: locType}) != "" {
+		if offer := h.handoff.Offer(offerLanguage(r, loc.Code)); offer != nil {
+			w.Header().Set("Cache-Control", "private, no-store")
+			response["booking_consent"] = offer
+		}
+	}
+	// Only widgets request the optional panel. Ordinary API clients keep the
+	// same response size and shape.
+	if r.URL.Query().Get("receipt") == "1" {
+		if panel := h.receipt(slug, etID, receiptLanguage(r, loc.Code), priceCents); panel != nil {
+			response["receipt_panel"] = panel
+			w.Header().Set("Cache-Control", "private, no-store")
+		}
+	}
+	h.writeJSON(w, http.StatusOK, response)
 }
 
 // BookPage renders the public booking page for a given event type slug.
@@ -535,7 +555,26 @@ func (h *Handler) BookPage(w http.ResponseWriter, r *http.Request) {
 	loc := h.resolveLocaleWithFallback(r, brand.FallbackLocale)
 	i18nJSON, _ := loc.JSON()
 
+	var notice *handoff.Notice
+	var offer *handoff.Offer
+	if h.handoffKind(&bookableEventType{ID: etID, PriceCents: priceCents, LocationType: locType}) != "" {
+		notice = h.handoff.Notice(offerLanguage(r, loc.Code))
+		offer = h.handoff.Offer(offerLanguage(r, loc.Code))
+		// Tracking scripts on a booking page could read the answer or join link
+		// even when neither is included in a conversion event.
+		track = trackingSettings{}
+		w.Header().Set("Cache-Control", "private, no-store")
+	}
+	panel := h.receipt(slug, etID, receiptLanguage(r, loc.Code), priceCents)
+	if panel != nil {
+		track = trackingSettings{}
+		w.Header().Set("Cache-Control", "private, no-store")
+	}
 	data := bookPageData{
+		Receipt:             panel,
+		ReceiptJS:           template.JS(receiptJS), // #nosec G203 -- embedded static renderer only
+		HandoffNotice:       notice,
+		ConsentOffer:        offer,
 		PhoneChoice:         allowPhoneCall && onlineMeetingLocation(locType),
 		AccentColor:         accentColor,
 		AccentForeground:    accentForeground(accentColor),
@@ -596,4 +635,24 @@ func (h *Handler) BookPage(w http.ResponseWriter, r *http.Request) {
 	if err := bookTmpl.Execute(w, data); err != nil {
 		h.logger.ErrorContext(r.Context(), "book page: template", "error", err)
 	}
+}
+
+func receiptLanguage(r *http.Request, resolved string) string {
+	if r.URL.Query().Get("lang") == "zh" {
+		return "zh"
+	}
+	return resolved
+}
+
+// A headless client may explicitly request Chinese even though the full
+// calendar currently has no Chinese translation. Other languages fall back
+// to the same English notice that the invitations use.
+func offerLanguage(r *http.Request, resolved string) string {
+	if r.URL.Query().Get("lang") == "zh" {
+		return "zh"
+	}
+	if resolved == "de" || resolved == "es" {
+		return resolved
+	}
+	return "en"
 }
