@@ -15,6 +15,7 @@ import (
 
 // BookingData carries all the information needed to render booking emails.
 type BookingData struct {
+	Design             *AppointmentDesign
 	Notice             *handoff.Notice // informational notice only, never evidence of consent
 	BookingID          string
 	EventTypeName      string
@@ -89,6 +90,10 @@ func (d BookingData) locale() *i18n.Locale {
 
 // T looks up a translation key in this booking's resolved locale.
 func (d BookingData) T(key string) string { return d.locale().T(key) }
+
+// These layout slots are populated only by the SMTP appointment view.
+func (d BookingData) InlineBrand() bool          { return false }
+func (d BookingData) References() *referenceView { return nil }
 
 // LocaleCode returns the resolved locale's code (e.g. "es"), for the HTML email's
 // <html lang="…"> attribute.
@@ -239,6 +244,7 @@ func SendConfirmationToAttendee(ctx context.Context, m Mailer, d BookingData) er
 		Subject: d.subjectOr(d.Tf("email_subject_confirmed", d.EventTypeName)),
 		Text:    render(confirmOrgTmpl, d),
 		HTML:    renderHTML(htmlConfirmOrg, d),
+		artwork: &artwork{appointmentData{BookingData: d, Language: d.LocaleCode()}, "confirmation", htmlConfirmOrg},
 	}
 	if d.AttachICS {
 		msg.Attachments = []Attachment{icsAttachment(d, "REQUEST")}

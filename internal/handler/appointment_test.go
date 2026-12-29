@@ -48,7 +48,7 @@ func TestAppointmentRemindersBookingAndReschedule(t *testing.T) {
 			if err := database.QueryRow("SELECT booking_id,locale FROM booking_attendees WHERE is_organizer=1").Scan(&bookingID, &lang); err != nil {
 				t.Fatal(err)
 			}
-			if (lang == "zh") != selected {
+			if lang != "zh" { // Language selection is independent of the reminder profile.
 				t.Fatal("reminder language", lang)
 			}
 			check := func(start time.Time) {

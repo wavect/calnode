@@ -40,6 +40,8 @@ var appointmentText = map[string]appointmentCopy{
 }
 
 type appointmentData struct {
+	InlineBrand bool
+	References  *referenceView
 	BookingData
 	appointmentCopy
 	Language, When, JoinURL, Access string
@@ -115,5 +117,11 @@ func SendAppointmentReminder(ctx context.Context, m Mailer, d BookingData, lang,
 	if err := appointmentHTML.ExecuteTemplate(&html, "layout", a); err != nil {
 		return err
 	}
-	return m.Send(ctx, Message{To: []string{d.OrganizerEmail}, Subject: a.Subject + " · " + d.EventTypeName + " · " + date, Text: plain.String(), HTML: html.String()})
+	return m.Send(ctx, Message{
+		artwork: &artwork{a, fmt.Sprintf("%dh", hours), appointmentHTML},
+		To:      []string{d.OrganizerEmail},
+		Subject: a.Subject + " · " + d.EventTypeName + " · " + date,
+		Text:    plain.String(),
+		HTML:    html.String(),
+	})
 }

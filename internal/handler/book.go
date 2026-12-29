@@ -447,7 +447,7 @@ func (h *Handler) PublicEventType(w http.ResponseWriter, r *http.Request) {
 		"i18n":               json.RawMessage(i18nJSON),
 	}
 	if h.handoffKind(&bookableEventType{ID: etID, PriceCents: priceCents, LocationType: locType}) != "" {
-		if offer := h.handoff.Offer(offerLanguage(r, loc.Code)); offer != nil {
+		if offer := h.handoff.Offer(offerLanguage(loc.Code)); offer != nil {
 			w.Header().Set("Cache-Control", "private, no-store")
 			response["booking_consent"] = offer
 		}
@@ -455,7 +455,7 @@ func (h *Handler) PublicEventType(w http.ResponseWriter, r *http.Request) {
 	// Only widgets request the optional panel. Ordinary API clients keep the
 	// same response size and shape.
 	if r.URL.Query().Get("receipt") == "1" {
-		if panel := h.receipt(slug, etID, receiptLanguage(r, loc.Code), priceCents); panel != nil {
+		if panel := h.receipt(slug, etID, loc.Code, priceCents); panel != nil {
 			response["receipt_panel"] = panel
 			w.Header().Set("Cache-Control", "private, no-store")
 		}
@@ -558,14 +558,14 @@ func (h *Handler) BookPage(w http.ResponseWriter, r *http.Request) {
 	var notice *handoff.Notice
 	var offer *handoff.Offer
 	if h.handoffKind(&bookableEventType{ID: etID, PriceCents: priceCents, LocationType: locType}) != "" {
-		notice = h.handoff.Notice(offerLanguage(r, loc.Code))
-		offer = h.handoff.Offer(offerLanguage(r, loc.Code))
+		notice = h.handoff.Notice(offerLanguage(loc.Code))
+		offer = h.handoff.Offer(offerLanguage(loc.Code))
 		// Tracking scripts on a booking page could read the answer or join link
 		// even when neither is included in a conversion event.
 		track = trackingSettings{}
 		w.Header().Set("Cache-Control", "private, no-store")
 	}
-	panel := h.receipt(slug, etID, receiptLanguage(r, loc.Code), priceCents)
+	panel := h.receipt(slug, etID, loc.Code, priceCents)
 	if panel != nil {
 		track = trackingSettings{}
 		w.Header().Set("Cache-Control", "private, no-store")
@@ -637,21 +637,9 @@ func (h *Handler) BookPage(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func receiptLanguage(r *http.Request, resolved string) string {
-	if r.URL.Query().Get("lang") == "zh" {
-		return "zh"
-	}
-	return resolved
-}
-
-// A headless client may explicitly request Chinese even though the full
-// calendar currently has no Chinese translation. Other languages fall back
-// to the same English notice that the invitations use.
-func offerLanguage(r *http.Request, resolved string) string {
-	if r.URL.Query().Get("lang") == "zh" {
-		return "zh"
-	}
-	if resolved == "de" || resolved == "es" {
+func offerLanguage(resolved string) string {
+	switch resolved {
+	case "de", "es", "zh":
 		return resolved
 	}
 	return "en"

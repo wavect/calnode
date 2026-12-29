@@ -955,21 +955,12 @@ func (h *Handler) CreateBooking(w http.ResponseWriter, r *http.Request) {
 	var accepted *bool
 	if kind != "" && len(req.BookingConsent) > 0 && handoff.UnambiguousObject(rawBody) {
 		version, lang, accepted = h.handoff.Choice(req.BookingConsent)
-		// Other supported calendar locales see the English fallback offer.
-		expected := req.Language
-		if expected != "zh" && expected != "de" && expected != "es" && i18n.Get(expected) != nil {
-			expected = "en"
-		}
-		if lang != expected {
+		// Require a recognized request locale before applying an offer fallback.
+		if i18n.Get(req.Language) == nil || lang != offerLanguage(loc.Code) {
 			version, lang, accepted = "", "", nil
 		}
 	}
-	// Chinese reminders can be requested even when the booking UI falls back
-	// to English. Never infer the attendee language from a recording choice.
 	attendeeLocale := loc.Code
-	if (kind != "" || h.appointmentReminders[et.ID]) && req.Language == "zh" {
-		attendeeLocale = "zh"
-	}
 	b, err := h.bookingSvc.Create(r.Context(), booking.CreateParams{
 		HandoffKind:     kind,
 		ConsentAccepted: accepted,
@@ -1498,6 +1489,9 @@ func (h *Handler) dispatchBookingConfirmation(b *booking.Booking, in bookingConf
 	bData.HostName, bData.HostEmail = primaryHost(hosts).Name, primaryHost(hosts).Email
 	h.applyInviteDelivery(mailCtx, &bData, b.InviteDelivery, b.HostID)
 	bData.ICSSequence = int(b.UpdatedAt.Unix())
+	if h.appointmentReminders[b.EventTypeID] {
+		bData.Design = h.AppointmentDesign
+	}
 	if primaryPrefs.NotifyConfirmation {
 		if err := sendWithRetry(mailCtx, h.logger, b.ID, "attendee", func() error {
 			if !h.currentNotification(mailCtx, b) {

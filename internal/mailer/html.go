@@ -17,7 +17,9 @@ const htmlLayout = `{{define "layout"}}<!doctype html>
 <body style="margin:0;padding:0;background:#f4f4f5;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f5;"><tr><td align="center" style="padding:24px 12px;">
 <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;max-width:480px;background:#ffffff;border:1px solid #e4e4e7;border-radius:8px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
-{{if .LogoURL}}<tr><td align="center" style="padding:18px 24px;border-bottom:1px solid #e4e4e7;text-align:center;">
+{{if .InlineBrand}}<tr><td align="center" style="padding:18px 24px;border-bottom:1px solid #e4e4e7;text-align:center;">
+<img src="cid:brand@appointment.invalid" alt="{{.Brand}}" height="34" style="height:34px;width:auto;max-width:100%;display:inline-block;border:0;">
+</td></tr>{{else if .LogoURL}}<tr><td align="center" style="padding:18px 24px;border-bottom:1px solid #e4e4e7;text-align:center;">
 <img src="{{.LogoURL}}" alt="{{.Brand}}" height="{{.LogoPx}}" style="height:{{.LogoPx}}px;width:auto;max-width:100%;opacity:{{.LogoOpacityCSS}};display:inline-block;border:0;">
 </td></tr>{{end}}
 {{if .BannerURL}}<tr><td style="padding:0;line-height:0;font-size:0;">
@@ -25,7 +27,7 @@ const htmlLayout = `{{define "layout"}}<!doctype html>
 </td></tr>{{end}}
 <tr><td style="padding:24px;color:#18181b;font-size:15px;line-height:1.6;">
 {{template "content" .}}
-</td></tr>
+</td></tr>{{with .References}}{{template "references" .}}{{end}}
 </table>
 </td></tr></table>
 </body></html>{{end}}
@@ -51,7 +53,7 @@ const htmlLayout = `{{define "layout"}}<!doctype html>
 const labelTD = `<td style="color:#71717a;padding:5px 0;width:84px;vertical-align:top;">`
 const valueTD = `<td style="padding:5px 0;vertical-align:top;">`
 
-var htmlBase = template.Must(template.New("base").Parse(htmlLayout))
+var htmlBase = template.Must(template.New("base").Parse(htmlLayout + referencePanel))
 
 func content(def string) *template.Template {
 	return template.Must(template.Must(htmlBase.Clone()).Parse(def))

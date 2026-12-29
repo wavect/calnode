@@ -39,7 +39,7 @@ The hosted form, inline widget and popup require an explicit answer when a valid
 
 Headless clients request `GET /v1/event-types/{slug}/public?lang=de` with the desired language. Check the returned `booking_consent` against the approved version, language and exact public policy URL. Require `location_type: "google_meet"`, `price_cents: 0` and no phone substitution. Never show the question for a fallback, a missing or incomplete offer, or a previous checkbox version.
 
-The offer contains `notice_version`, `lang`, the question in `label`, `yes_label`, `no_label`, `details`, `privacy_url` and `privacy_label`. Render all strings as text and the trusted URL as a link before submission. Explicit zh selects the Chinese disclosure even when the surrounding calendar falls back to another language. The other choice languages are en, de and es.
+The offer contains `notice_version`, `lang`, the question in `label`, `yes_label`, `no_label`, `details`, `privacy_url` and `privacy_label`. Render all strings as text and the trusted URL as a link before submission. The Simplified Chinese calendar uses zh for the disclosure, receipt and booking request, including when a visitor selects zh-CN. The other choice languages are en, de and es.
 
 For an explicit answer, include this field in the ordinary `POST /v1/bookings` body. Use the exact version and language returned. Set `accepted` to the JSON boolean `true` for yes or `false` for no. Reuse the same body and idempotency key on retry.
 

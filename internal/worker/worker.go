@@ -31,6 +31,7 @@ const webhookDeliveryRetention = 30 * 24 * time.Hour
 // Worker polls the jobs table and processes pending jobs (webhooks, reminders).
 type Worker struct {
 	appointmentReminders map[string]bool
+	appointmentDesign    *mailer.AppointmentDesign
 
 	db         *sql.DB
 	svc        *webhook.Service
@@ -52,6 +53,10 @@ func (w *Worker) RegisterHandler(typ string, fn func(context.Context, string) er
 // WithHTTPClient overrides the default SSRF-safe HTTP client. Intended for testing only.
 func WithHTTPClient(c *http.Client) func(*Worker) {
 	return func(w *Worker) { w.httpClient = c }
+}
+
+func WithAppointmentDesign(d *mailer.AppointmentDesign) func(*Worker) {
+	return func(w *Worker) { w.appointmentDesign = d }
 }
 
 // WithAppointmentReminders authorizes the appointment profile for these IDs.
@@ -413,6 +418,7 @@ func (w *Worker) sendReminder(ctx context.Context, payload string) error {
 		if !current || ctx.Err() != nil || !p.Due(d.StartAt, time.Now()) {
 			return nil
 		}
+		d.Design = w.appointmentDesign
 		return mailer.SendAppointmentReminder(ctx, w.mailer, d, locale, locationType, p.HoursBefore)
 	}
 	if err := mailer.SendReminder(ctx, w.mailer, d); err != nil {
