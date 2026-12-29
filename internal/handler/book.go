@@ -446,6 +446,7 @@ func (h *Handler) PublicEventType(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.handoffKind(&bookableEventType{ID: etID, PriceCents: priceCents, LocationType: locType}) != "" {
 		if offer := h.handoff.Offer(offerLanguage(r, loc.Code)); offer != nil {
+			w.Header().Set("Cache-Control", "private, no-store")
 			response["booking_consent"] = offer
 		}
 	}
@@ -547,8 +548,12 @@ func (h *Handler) BookPage(w http.ResponseWriter, r *http.Request) {
 	var notice *handoff.Notice
 	var offer *handoff.Offer
 	if h.handoffKind(&bookableEventType{ID: etID, PriceCents: priceCents, LocationType: locType}) != "" {
-		notice = h.handoff.Notice(loc.Code)
+		notice = h.handoff.Notice(offerLanguage(r, loc.Code))
 		offer = h.handoff.Offer(offerLanguage(r, loc.Code))
+		// Tracking scripts on a booking page could read the answer or join link
+		// even when neither is included in a conversion event.
+		track = trackingSettings{}
+		w.Header().Set("Cache-Control", "private, no-store")
 	}
 	data := bookPageData{
 		HandoffNotice:       notice,

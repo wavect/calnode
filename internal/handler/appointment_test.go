@@ -27,12 +27,12 @@ func TestAppointmentRemindersBookingAndReschedule(t *testing.T) {
 				t.Fatal(err)
 			}
 			if answer == "true" || answer == "false" {
-				h.SetHandoff(handoff.Config{Version: "example-v2", Operator: "Example", Events: map[string]string{id: "intro"}, PrivacyEN: "https://example.invalid/privacy/"})
+				h.SetHandoff(handoff.Config{Version: "example-v2", Operator: "Example", Events: map[string]string{id: "intro"}, PrivacyZH: "https://example.invalid/zh/privacy/"})
 			}
 			start := futureAt(10, 10, 0)
 			choice := ""
 			if answer == "true" || answer == "false" {
-				choice = fmt.Sprintf(`,"booking_consent":{"accepted":%s,"notice_version":"example-v2","lang":"en"}`, answer)
+				choice = fmt.Sprintf(`,"booking_consent":{"accepted":%s,"notice_version":"example-v2","lang":"zh"}`, answer)
 			}
 			body := fmt.Sprintf(`{"event_type_slug":%q,"start_at":%q,"name":"Guest","email":"guest@example.invalid","timezone":"Europe/Vienna","language":"zh"%s}`, slug, start.Format(time.RFC3339), choice)
 			for range 2 {

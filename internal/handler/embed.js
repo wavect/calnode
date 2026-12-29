@@ -637,7 +637,8 @@
       });
       var offer = this.info.booking_consent;
       var choice;
-      if (this.info.location_type === 'google_meet' && this.info.price_cents === 0 && validOffer(offer)) {
+      var expectedLang = ['en','de','es','zh'].includes(this.bookingLanguage) ? this.bookingLanguage : 'en';
+      if (this.info.location_type === 'google_meet' && this.info.price_cents === 0 && validOffer(offer) && offer.lang === expectedLang) {
         var option = function (value, label) {
           var radio = el('input', { type: 'radio', name: 'recording-choice', value: value, required: 'required', autocomplete: 'off' });
           return el('label', {}, [radio, document.createTextNode(label)]);
@@ -721,7 +722,6 @@
         el('div', { class: 'confirm-view' }, [
           el('h3', { text: t(this.i18n, 'booking_confirmed') }),
           el('p', { class: 'when', text: shortDay(slot.start, this.locale) + ' · ' + timeLabel(slot.start, this.locale) }),
-          el('p', { class: 'sub', text: t(this.i18n, 'confirmation_email_sent') }),
         ]),
       ]);
     }

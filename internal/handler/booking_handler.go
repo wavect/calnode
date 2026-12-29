@@ -19,6 +19,7 @@ import (
 	"github.com/calnode/calnode/internal/booking"
 	"github.com/calnode/calnode/internal/calendar"
 	"github.com/calnode/calnode/internal/db"
+	"github.com/calnode/calnode/internal/handoff"
 	"github.com/calnode/calnode/internal/i18n"
 	"github.com/calnode/calnode/internal/mailer"
 	"github.com/calnode/calnode/internal/reminder"
@@ -948,13 +949,21 @@ func (h *Handler) CreateBooking(w http.ResponseWriter, r *http.Request) {
 	kind := h.handoffKind(et)
 	var version, lang string
 	var accepted *bool
-	if kind != "" {
+	if kind != "" && len(req.BookingConsent) > 0 && handoff.UnambiguousObject(rawBody) {
 		version, lang, accepted = h.handoff.Choice(req.BookingConsent)
+		// Other supported calendar locales see the English fallback offer.
+		expected := req.Language
+		if expected != "zh" && expected != "de" && expected != "es" && i18n.Get(expected) != nil {
+			expected = "en"
+		}
+		if lang != expected {
+			version, lang, accepted = "", "", nil
+		}
 	}
 	// Chinese reminders can be requested even when the booking UI falls back
 	// to English. Never infer the attendee language from a recording choice.
 	attendeeLocale := loc.Code
-	if h.appointmentReminders[et.ID] && req.Language == "zh" {
+	if (kind != "" || h.appointmentReminders[et.ID]) && req.Language == "zh" {
 		attendeeLocale = "zh"
 	}
 	b, err := h.bookingSvc.Create(r.Context(), booking.CreateParams{
@@ -1078,7 +1087,7 @@ func (h *Handler) CreateBooking(w http.ResponseWriter, r *http.Request) {
 		OrganizerName:     req.Name,
 		OrganizerEmail:    req.Email,
 		OrganizerTimezone: req.Timezone,
-		OrganizerLocale:   i18n.Resolve("", req.Language).Code,
+		OrganizerLocale:   attendeeLocale,
 	})
 }
 
@@ -1348,9 +1357,12 @@ func (h *Handler) notifyHosts(ctx context.Context, b *booking.Booking, bData mai
 		if prefs.NotifyHostBooking {
 			hd := h.hostBookingData(ctx, bData, host, b.InviteDelivery, b.UpdatedAt)
 			if livekitHostURL != "" {
-				hd.LocationValue = livekitHostURL // host email gets the controls-enabled link
+				hd.PrivateHostURL = livekitHostURL // host email gets the controls-enabled link
 			}
 			if err := sendWithRetry(ctx, h.logger, b.ID, "host/"+host.UserID, func() error {
+				if !h.currentNotification(ctx, b) {
+					return nil
+				}
 				return mailer.SendConfirmationToHost(ctx, h.mailer, hd)
 			}); err != nil {
 				confirmFailed = true
@@ -1420,7 +1432,7 @@ func (h *Handler) dispatchBookingConfirmation(b *booking.Booking, in bookingConf
 		EndAt:             b.EndAt,
 		LocationValue:     b.LocationValue,
 		BaseURL:           h.publicURL(),
-		Locale:            i18n.Get(in.OrganizerLocale),
+		Locale:            i18n.BookingLocale(in.OrganizerLocale),
 	}
 	h.applyBranding(ctx, &bData)
 	// Every assigned host attends (Group books several; round-robin/Normal one).
@@ -1441,7 +1453,7 @@ func (h *Handler) dispatchBookingConfirmation(b *booking.Booking, in bookingConf
 	var msgNote, subjNote sql.NullString
 	_ = h.db.QueryRowContext(ctx, `SELECT msg_confirmation, subj_confirmation FROM event_types WHERE id = ?`, b.EventTypeID).
 		Scan(&msgNote, &subjNote)
-	if msgNote.Valid {
+	if msgNote.Valid && !(h.appointmentReminders[b.EventTypeID] && msgNote.String == defaultMsgConfirmation) {
 		bData.CustomNote = msgNote.String
 	}
 	if subjNote.Valid {
@@ -1472,6 +1484,9 @@ func (h *Handler) dispatchBookingConfirmation(b *booking.Booking, in bookingConf
 
 	mailCtx, cancelMail := context.WithTimeout(context.Background(), dispatchMailBudget)
 	defer cancelMail()
+	if !h.currentNotification(mailCtx, b) {
+		return
+	}
 	primaryPrefs, confirmFailed := h.notifyHosts(mailCtx, b, bData, hosts, livekitHostURL)
 
 	// Attendee confirmation, once. "With:" names the primary host; gated on the
@@ -1481,6 +1496,9 @@ func (h *Handler) dispatchBookingConfirmation(b *booking.Booking, in bookingConf
 	bData.ICSSequence = int(b.UpdatedAt.Unix())
 	if primaryPrefs.NotifyConfirmation {
 		if err := sendWithRetry(mailCtx, h.logger, b.ID, "attendee", func() error {
+			if !h.currentNotification(mailCtx, b) {
+				return nil
+			}
 			return mailer.SendConfirmationToAttendee(mailCtx, h.mailer, bData)
 		}); err != nil {
 			confirmFailed = true
@@ -1859,7 +1877,7 @@ func (h *Handler) cancelSideEffects(b booking.Booking) {
 	var msgNote, subjNote sql.NullString
 	_ = h.db.QueryRowContext(ctx, `SELECT msg_cancellation, subj_cancellation FROM event_types WHERE id = ?`, b.EventTypeID).
 		Scan(&msgNote, &subjNote)
-	if msgNote.Valid {
+	if msgNote.Valid && !(h.appointmentReminders[b.EventTypeID] && msgNote.String == defaultMsgCancellation) {
 		d.CustomNote = msgNote.String
 	}
 	if subjNote.Valid {
@@ -2140,11 +2158,13 @@ func (h *Handler) loadCancellationData(ctx context.Context, b *booking.Booking) 
 
 	// Organizer attendee.
 	var locale string
-	_ = h.db.QueryRowContext(ctx, `
+	if err := h.db.QueryRowContext(ctx, `
 		SELECT name, email, iana_timezone, locale
 		FROM booking_attendees WHERE booking_id = ? AND is_organizer = 1`, b.ID).
-		Scan(&d.OrganizerName, &d.OrganizerEmail, &d.OrganizerTimezone, &locale)
-	d.Locale = i18n.Get(locale)
+		Scan(&d.OrganizerName, &d.OrganizerEmail, &d.OrganizerTimezone, &locale); err != nil {
+		return d, fmt.Errorf("load organizer: %w", err)
+	}
+	d.Locale = i18n.BookingLocale(locale)
 
 	return d, nil
 }

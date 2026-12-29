@@ -17,8 +17,9 @@ import (
 )
 
 type attendee struct {
-	Email string `json:"email"`
-	Lang  string `json:"lang"`
+	Email    string `json:"email"`
+	Lang     string `json:"lang"`
+	Timezone string `json:"timezone,omitempty"`
 }
 
 type event struct {
@@ -198,16 +199,14 @@ func snapshot(ctx context.Context, db *sql.DB, cfg Config, id string, now time.T
 	}
 	cancel := retired || status != "confirmed" || cfg.Events[eventID] != e.Kind
 	if !cancel {
-		s, err := time.Parse(time.RFC3339, start)
-		if err != nil {
-			return e, false, err
+		s, startErr := time.Parse(time.RFC3339, start)
+		t, endErr := time.Parse(time.RFC3339, end)
+		if startErr != nil || endErr != nil || !t.After(s) {
+			cancel = true
+		} else {
+			e.Start, e.End = s.UTC().Format(time.RFC3339Nano), t.UTC().Format(time.RFC3339Nano)
+			expires = t.Add(24 * time.Hour).Unix()
 		}
-		t, err := time.Parse(time.RFC3339, end)
-		if err != nil {
-			return e, false, err
-		}
-		e.Start, e.End = s.UTC().Format(time.RFC3339Nano), t.UTC().Format(time.RFC3339Nano)
-		expires = t.Add(24 * time.Hour).Unix()
 	}
 	if expires <= now.Unix() && (!cancel || retired) {
 		if _, err := tx.ExecContext(ctx, "UPDATE booking_handoff SET expires_at=? WHERE booking_id=?", expires, id); err != nil {
@@ -216,19 +215,16 @@ func snapshot(ctx context.Context, db *sql.DB, cfg Config, id string, now time.T
 		return e, true, tx.Commit()
 	}
 	if !cancel {
-		if e.URL == "" && revision == 0 {
-			return event{}, false, nil
-		}
 		e.Attendees, err = participants(ctx, tx, id)
 		if err != nil {
 			return e, false, err
 		}
-		if !meet.MatchString(e.URL) || len(e.Attendees) == 0 {
-			if revision == 0 {
-				return event{}, false, errors.New("invalid meeting details")
-			}
-			cancel = true // Never leave an older actionable file after losing a valid roster/link.
+		if len(e.Attendees) >= 2 && e.URL == "" && revision == 0 {
+			return event{}, false, nil // Initial calendar provisioning is pending.
 		}
+		// Isolate unsupported records with a tombstone. A real database or
+		// filesystem failure still makes the entire pass untrustworthy.
+		cancel = len(e.Attendees) < 2 || !meet.MatchString(e.URL)
 	}
 	if cancel {
 		if !retired {
@@ -278,11 +274,20 @@ func snapshot(ctx context.Context, db *sql.DB, cfg Config, id string, now time.T
 	return e, false, tx.Commit()
 }
 
+var ianaName = regexp.MustCompile(`^(UTC|[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)+)$`)
+
 func participants(ctx context.Context, tx *sql.Tx, id string) ([]attendee, error) {
 	rows, err := tx.QueryContext(ctx, `
-        SELECT email, locale, 'booker' AS role FROM booking_attendees WHERE booking_id=? AND is_organizer=1
+        SELECT email, locale, iana_timezone,
+               CASE WHEN is_organizer=1 THEN 'booker' ELSE 'unsupported' END AS role
+        FROM booking_attendees WHERE booking_id=?
         UNION ALL
-        SELECT u.email, 'en', 'host' FROM booking_hosts bh JOIN users u ON u.id=bh.user_id
+        SELECT COALESCE(u.email,''), 'en', COALESCE(u.iana_timezone,''),
+               CASE WHEN bh.is_primary=1 AND bh.user_id=b.host_id THEN 'primary'
+                    WHEN bh.is_primary=0 AND bh.user_id<>b.host_id THEN 'host'
+                    ELSE 'unsupported' END
+        FROM booking_hosts bh JOIN bookings b ON b.id=bh.booking_id
+        LEFT JOIN users u ON u.id=bh.user_id
         WHERE bh.booking_id=? ORDER BY role, email`, id, id)
 	if err != nil {
 		return nil, err
@@ -290,25 +295,41 @@ func participants(ctx context.Context, tx *sql.Tx, id string) ([]attendee, error
 	defer rows.Close()
 	seen := map[string]bool{}
 	var list []attendee
-	var booker, host bool
+	var bookers, primary int
 	for rows.Next() {
 		var a attendee
 		var role string
-		if err := rows.Scan(&a.Email, &a.Lang, &role); err != nil {
+		if err := rows.Scan(&a.Email, &a.Lang, &a.Timezone, &role); err != nil {
 			return nil, err
 		}
 		addr, err := mail.ParseAddress(a.Email)
 		if err != nil || addr.Address != a.Email {
 			return nil, nil
 		}
-		booker = booker || role == "booker"
-		host = host || role == "host"
+		// Never silently omit a guest or let one mailbox fill two roles.
+		switch role {
+		case "booker":
+			bookers++
+		case "primary":
+			primary++
+		case "host":
+		default:
+			return nil, nil
+		}
 		key := strings.ToLower(a.Email)
 		if seen[key] {
-			continue
+			return nil, nil
 		}
 		seen[key] = true
-		if a.Lang != "de" {
+		// Do not substitute the server or organizer zone for another attendee.
+		if !ianaName.MatchString(a.Timezone) {
+			a.Timezone = ""
+		} else if _, err := time.LoadLocation(a.Timezone); err != nil {
+			a.Timezone = ""
+		}
+		switch a.Lang {
+		case "de", "en", "es", "zh":
+		default:
 			a.Lang = "en"
 		}
 		list = append(list, a)
@@ -316,7 +337,7 @@ func participants(ctx context.Context, tx *sql.Tx, id string) ([]attendee, error
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if !booker || !host {
+	if bookers != 1 || primary != 1 {
 		return nil, nil
 	}
 	return list, nil

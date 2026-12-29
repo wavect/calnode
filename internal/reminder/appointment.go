@@ -29,6 +29,15 @@ func (j Job) dueAt(start time.Time) time.Time {
 	return start.UTC().Add(-time.Duration(j.HoursBefore) * time.Hour)
 }
 
+// Deadline is exclusive, including on SMTP retries.
+func (j Job) Deadline(start time.Time) time.Time { return j.dueAt(start).Add(grace) }
+
+// Eligible checks the booking timestamp again at dispatch. A meeting can
+// move away and back to the same start while an old job is in flight.
+func (j Job) Eligible(start, changed time.Time) bool {
+	return !j.dueAt(start).Before(changed.Add(minNotice))
+}
+
 // Due rejects a stale retry, a missed window after downtime or an old slot
 // already claimed by another worker when the booking moved.
 func (j Job) Due(start, now time.Time) bool {
@@ -66,8 +75,13 @@ func Schedule(ctx context.Context, db *sql.DB, eventID, bookingID string, start,
 	for _, hours := range []int{24, 1} {
 		j := Job{BookingID: bookingID, HoursBefore: hours, StartAt: slot}
 		due := j.dueAt(start)
-		if due.Before(now.Add(minNotice)) {
+		if !j.Eligible(start, now) {
 			continue
+		}
+		// The worker polls in whole seconds. Truncating fractional starts
+		// would let it claim a job early and discard it as outside the window.
+		if due.Nanosecond() != 0 {
+			due = due.Truncate(time.Second).Add(time.Second)
 		}
 		payload, err := json.Marshal(j)
 		if err != nil {

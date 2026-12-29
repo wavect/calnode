@@ -221,14 +221,13 @@ func TestHandoffNoBackfillAndExpiry(t *testing.T) {
 }
 
 func TestHandoffSafety(t *testing.T) {
-	f := setup(t, "technical")
 	for _, bad := range []string{"https://meet.google.com.evil.invalid/abc-defg-hij", "https://meet.google.com/abc-defg-hij?token=private", "tel:123"} {
+		f := setup(t, "technical")
 		f.setURL(t, bad)
-		if syncOutbox(t.Context(), f.db, f.cfg, f.start) == nil {
-			t.Fatal("unexpected link accepted")
-		}
-		f.absent(t)
+		f.sync(t, f.start)
+		f.verifyRetired(t, 2)
 	}
+	f := setup(t, "technical")
 	f.setURL(t, "https://meet.google.com/abc-defg-hij")
 	_, err := f.db.Exec("UPDATE booking_attendees SET locale='es'")
 	check(t, err)
@@ -237,21 +236,24 @@ func TestHandoffSafety(t *testing.T) {
 	check(t, err)
 	var e event
 	check(t, json.Unmarshal(data, &e))
-	if e.Kind != "technical" || len(e.Attendees) != 2 || e.Attendees[0].Lang != "en" {
-		t.Fatal("invalid fallback")
+	if e.Kind != "technical" || len(e.Attendees) != 2 || e.Attendees[0].Lang != "es" {
+		t.Fatal("lost the Spanish locale")
 	}
 	_, err = f.db.Exec("UPDATE users SET email='BOOKER@example.invalid'")
 	check(t, err)
 	f.sync(t, f.start)
-	data, err = os.ReadFile(f.path)
+	f.verifyRetired(t, 2)
+}
+
+func (f fixture) verifyRetired(t *testing.T, revision int64) {
+	t.Helper()
+	data, err := os.ReadFile(f.path)
 	check(t, err)
-	check(t, json.Unmarshal(data, &e))
-	if e.Revision != 2 || len(e.Attendees) != 1 {
-		t.Fatal("roster change or deduplication failed")
+	want, err := json.Marshal(event{ID: f.id, Revision: revision, Cancelled: true})
+	check(t, err)
+	if !bytes.Equal(bytes.TrimSpace(data), want) {
+		t.Fatalf("expected a minimal terminal cancellation, got %s", data)
 	}
-	clear(f.cfg.Events)
-	f.sync(t, f.start)
-	f.verify(t, "cancelled")
 }
 
 func TestHandoffCancelBeforeMint(t *testing.T) {
@@ -376,4 +378,125 @@ func TestHandoffLegacyNeverAnAnswer(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestHandoffAttendeeZonesAndRevision(t *testing.T) {
+	yes := true
+	f := setupChoice(t, "technical", "example-v2", "de", &yes)
+	f.setURL(t, "https://meet.google.com/abc-defg-hij")
+	_, err := f.db.Exec("UPDATE booking_attendees SET iana_timezone='Europe/Berlin'; UPDATE users SET iana_timezone='America/New_York'")
+	check(t, err)
+	read := func() event {
+		t.Helper()
+		f.sync(t, f.start)
+		raw, err := os.ReadFile(f.path)
+		check(t, err)
+		var e event
+		check(t, json.Unmarshal(raw, &e))
+		return e
+	}
+	for range 2 {
+		e := read()
+		if e.Revision != 1 || e.Consent == nil || e.Attendees[0].Timezone != "Europe/Berlin" || e.Attendees[1].Timezone != "America/New_York" || e.Attendees[1].Lang != "en" {
+			t.Fatal("mixed up attendee identities or unstable revision")
+		}
+	}
+	_, err = f.db.Exec("UPDATE booking_attendees SET iana_timezone='Asia/Shanghai',locale='zh'; UPDATE users SET iana_timezone='Local'")
+	check(t, err)
+	for range 2 {
+		e := read()
+		if e.Revision != 2 || e.Consent != nil || e.Attendees[0].Timezone != "Asia/Shanghai" || e.Attendees[0].Lang != "zh" || e.Attendees[1].Timezone != "" {
+			t.Fatal("reused decision after change or lost new language")
+		}
+	}
+	_, err = f.db.Exec("UPDATE booking_attendees SET iana_timezone='No/Such',locale='unknown'")
+	check(t, err)
+	if e := read(); e.Revision != 3 || e.Attendees[0].Timezone != "" || e.Attendees[0].Lang != "en" {
+		t.Fatal("incorrect unknown fallback")
+	}
+}
+
+func TestHandoffAmbiguousInputs(t *testing.T) {
+	c := Config{Version: "example-v2"}
+	for _, body := range []string{
+		`{"accepted":false,"accepted":true,"notice_version":"example-v2","lang":"de"}`,
+		`{"ACCEPTED":true,"notice_version":"example-v2","lang":"de"}`,
+		`{"accepted":true,"notice_version":"example-v2","lang":"de","lang":"en"}`,
+	} {
+		if _, _, a := c.Choice(json.RawMessage(body)); a != nil {
+			t.Fatal("ambiguous response")
+		}
+	}
+}
+
+func TestHandoffUnsupportedRoster(t *testing.T) {
+	for name, query := range map[string]string{
+		"self booking":     "UPDATE booking_attendees SET email='HOST@example.invalid'",
+		"missing primary":  "UPDATE booking_hosts SET is_primary=0",
+		"missing host":     "DELETE FROM booking_hosts",
+		"missing booker":   "DELETE FROM booking_attendees",
+		"extra guest":      "INSERT INTO booking_attendees(id,booking_id,name,email) SELECT 'a',id,'Guest','other@example.invalid' FROM bookings",
+		"ambiguous booker": "INSERT INTO booking_attendees(id,booking_id,name,email,is_organizer) SELECT 'a',id,'Other','other@example.invalid',1 FROM bookings",
+		"bad identity":     "UPDATE users SET email='unknown'",
+	} {
+		t.Run(name, func(t *testing.T) {
+			yes := true
+			f := setupChoice(t, "intro", "example-v2", "de", &yes)
+			f.setURL(t, "https://meet.google.com/abc-defg-hij")
+			_, err := f.db.Exec(query)
+			check(t, err)
+			// A second cancellation in the same pass must remain importable.
+			other := f
+			other.id = uid.New()
+			other.path = filepath.Join(f.cfg.Dir, other.id+".json")
+			_, err = f.db.Exec("INSERT INTO booking_handoff(booking_id,kind,revision,expires_at) VALUES(?,'intro',5,?)", other.id, f.start.Unix())
+			check(t, err)
+			for range 2 {
+				f.sync(t, f.start)
+				f.verifyRetired(t, 2)
+				other.verifyRetired(t, 6)
+			}
+			var status string
+			var answer sql.NullBool
+			check(t, f.db.QueryRow("SELECT status,consent_accepted FROM bookings JOIN booking_handoff ON booking_id=id WHERE id=?", f.id).Scan(&status, &answer))
+			if status != "confirmed" || answer.Valid {
+				t.Fatal("affected appointment or kept stale answer")
+			}
+		})
+	}
+}
+
+func TestHandoffRosterMutation(t *testing.T) {
+	yes := true
+	f := setupChoice(t, "intro", "example-v2", "de", &yes)
+	f.setURL(t, "https://meet.google.com/abc-defg-hij")
+	f.sync(t, f.start)
+	// A short-lived change must rotate the revision even for a reader
+	// that separately authorized all participants between polls.
+	for i, query := range []string{
+		"UPDATE users SET email='other@example.invalid'; UPDATE users SET email='host@example.invalid'",
+		"UPDATE bookings SET start_at='2030-04-04T08:05:00Z'; UPDATE bookings SET start_at='2030-04-04T08:00:00Z'",
+		"INSERT INTO users(id,email,name) VALUES('co','co@example.invalid','Co'); INSERT INTO booking_hosts(id,booking_id,user_id) SELECT 'seat',id,'co' FROM bookings",
+	} {
+		_, err := f.db.Exec(query)
+		check(t, err)
+		for range 2 {
+			f.sync(t, f.start)
+			data, err := os.ReadFile(f.path)
+			check(t, err)
+			var e event
+			check(t, json.Unmarshal(data, &e))
+			if e.Consent != nil || e.Revision != int64(i+2) || len(e.Attendees) != 2+i/2 || e.Attendees[0].Email != "booker@example.invalid" || i == 2 && e.Attendees[1].Email != "co@example.invalid" {
+				t.Fatalf("unexpected roster %s", data)
+			}
+		}
+	}
+	_, err := f.db.Exec("INSERT INTO booking_attendees(id,booking_id,name,email) SELECT 'a',id,'Guest','other@example.invalid' FROM bookings")
+	check(t, err)
+	f.sync(t, f.start)
+	f.verifyRetired(t, 5)
+	_, err = f.db.Exec("DELETE FROM booking_attendees WHERE id='a'")
+	check(t, err)
+	f.sync(t, f.start)
+	f.verifyRetired(t, 5)
 }

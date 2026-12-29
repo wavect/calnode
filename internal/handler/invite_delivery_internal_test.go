@@ -586,3 +586,29 @@ func TestInviteDelivery_bookingJSONReportsMode(t *testing.T) {
 		t.Errorf("list bookings: %d — %s; want it to contain %s", rec.Code, rec.Body.String(), want)
 	}
 }
+
+func TestAppointmentDelayedNotifications(t *testing.T) {
+	f := newInviteFixture(t, true)
+	b, et := f.calnodeBooking(t)
+	f.h.SetAppointmentReminders(map[string]bool{et: true})
+	ctx := t.Context()
+	first, err := f.h.bookingSvc.Reschedule(ctx, b.ID, b.StartAt.Add(time.Hour), b.EndAt.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := f.h.bookingSvc.Reschedule(ctx, b.ID, b.StartAt, b.EndAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.h.currentNotification(ctx, b) || f.h.currentNotification(ctx, first) || !f.h.currentNotification(ctx, second) {
+		t.Fatal("only the latest appointment should be eligible")
+	}
+	f.h.rescheduleSideEffects(*first, et, b.StartAt, b.EndAt)
+	if err := f.h.bookingSvc.CancelByID(ctx, b.ID, "test"); err != nil {
+		t.Fatal(err)
+	}
+	f.h.rescheduleSideEffects(*second, et, first.StartAt, first.EndAt)
+	if got := f.mail.recipients(); len(got) != 2 {
+		t.Fatalf("unexpected delivery after stale callback: %v", got)
+	}
+}

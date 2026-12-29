@@ -199,3 +199,85 @@ func TestHandoffActiveChoice(t *testing.T) {
 		t.Fatal("paid booking received an offer")
 	}
 }
+
+func TestHandoffBookingRetryAndLocalization(t *testing.T) {
+	h, database, key, _ := setupWorkspaceWithDB(t)
+	slug, id := seedEventTypeHTTP(t, h, key)
+	if _, err := database.Exec("UPDATE event_types SET location_type='google_meet',location_value='https://meet.google.com/abc-defg-hij' WHERE id=?", id); err != nil {
+		t.Fatal(err)
+	}
+	h.SetHandoff(handoff.Config{Version: "example-v2", Operator: "Example", ToolName: "Test", Events: map[string]string{id: "intro"}, PrivacyDE: "https://example.invalid/de/"})
+	post := func(body, k string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/v1/bookings", strings.NewReader(body))
+		r.Header.Set("Idempotency-Key", k)
+		w := httptest.NewRecorder()
+		h.CreateBooking(w, r)
+		return w
+	}
+	yes := `{"accepted":true,"notice_version":"example-v2","lang":"de"}`
+	for i, tc := range []struct {
+		name, field string
+		want        int
+	}{
+		{"stale", strings.Replace(yes, "-v2", "-v1", 1), -1},
+		{"other-language", strings.Replace(yes, `"de"`, `"en"`, 1), -1},
+		{"repeated", "null,\"booking_consent\":" + yes, -1},
+		{"declined", strings.Replace(yes, "true", "false", 1), 0},
+		{"accepted", yes, 1},
+	} {
+		body := fmt.Sprintf(`{"event_type_slug":%q,"start_at":%q,"name":"Guest","email":"guest%d@example.invalid","language":"de","booking_consent":%s}`, slug, futureAt(12+i, 10, 0).Format(time.RFC3339), i, tc.field)
+		a := post(body, tc.name)
+		b := post(body, tc.name)
+		if a.Code != 201 || b.Code != 201 || a.Body.String() != b.Body.String() || b.Header().Get("Idempotency-Replayed") != "true" {
+			t.Fatal("replay", tc.name, a.Code, b.Code)
+		}
+		if post(body+" ", tc.name).Code != 422 {
+			t.Fatal("changed body must not replay")
+		}
+		var res struct {
+			ID   string `json:"id"`
+			Mode string `json:"invite_delivery"`
+		}
+		if err := json.Unmarshal(a.Body.Bytes(), &res); err != nil || res.Mode != "calendar" {
+			t.Fatal("unexpected invitation mode")
+		}
+		var choice int
+		if err := database.QueryRow("SELECT COALESCE(consent_accepted,-1) FROM booking_handoff WHERE booking_id=?", res.ID).Scan(&choice); err != nil || choice != tc.want {
+			t.Fatal("invalid choice", tc.name, err)
+		}
+	}
+}
+
+func TestHandoffNoTrackingOnPrivateSurfaces(t *testing.T) {
+	h, database, key, _ := setupWorkspaceWithDB(t)
+	slug, id := seedEventTypeHTTP(t, h, key)
+	if _, err := database.Exec(`UPDATE event_types SET location_type='google_meet' WHERE id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(`UPDATE server_settings SET head_html='<script>INJECTED_TRACKER</script>',gtm_container_id='GTM-SAMPLE',ga4_measurement_id='G-SAMPLE',datalayer_enabled=1`); err != nil {
+		t.Fatal(err)
+	}
+	h.SetHandoff(handoff.Config{Version: "example-v2", Operator: "Example", ToolName: "Test", Events: map[string]string{id: "intro"}, PrivacyDE: "https://example.invalid/de/"})
+	for _, path := range []string{"/manage/invalid", "/book/" + slug + "?lang=de"} {
+		req := httptest.NewRequest("GET", path, nil)
+		w := httptest.NewRecorder()
+		if strings.HasPrefix(path, "/manage/") {
+			req.SetPathValue("token", "invalid")
+			h.ManagePage(w, req)
+			if w.Header().Get("Referrer-Policy") != "no-referrer" {
+				t.Fatal("referrer policy")
+			}
+		} else {
+			req.SetPathValue("slug", slug)
+			h.BookPage(w, req)
+		}
+		if w.Code != 200 || !strings.Contains(w.Header().Get("Cache-Control"), "no-store") {
+			t.Fatal("cacheable or missing response")
+		}
+		for _, bad := range []string{"INJECTED_TRACKER", "GTM-SAMPLE", "G-SAMPLE", "window.__CALNODE_DL ="} {
+			if strings.Contains(w.Body.String(), bad) {
+				t.Error("unexpected tracking", bad)
+			}
+		}
+	}
+}

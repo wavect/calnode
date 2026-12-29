@@ -15,3 +15,14 @@ func TestAppointmentReminderWindow(t *testing.T) {
 		}
 	}
 }
+
+func TestAppointmentDeliveryAfterMoveBack(t *testing.T) {
+	start := time.Date(2030, 3, 31, 9, 0, 0, 450000000, time.UTC)
+	j := Job{StartAt: start.Format(time.RFC3339Nano), HoursBefore: 1}
+	if j.Eligible(start, start.Add(-3*time.Hour+time.Nanosecond)) || !j.Eligible(start, start.Add(-3*time.Hour)) {
+		t.Fatal("gap not enforced on slot reuse")
+	}
+	if !j.Deadline(start).Equal(start.Add(-50 * time.Minute)) {
+		t.Fatal("bad retry cutoff")
+	}
+}

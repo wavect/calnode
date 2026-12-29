@@ -309,19 +309,19 @@ func (w *Worker) sendReminder(ctx context.Context, payload string) error {
 	// Skip if booking is deleted or no longer confirmed.
 	var d mailer.BookingData
 	d.BookingID = p.BookingID
-	var startAt, endAt, status, eventID, locationType, payment string
+	var startAt, endAt, status, eventID, locationType, payment, changedAt string
 	var locVal, msgReminder, subjReminder sql.NullString
 	var notifyReminder int
 	err := w.db.QueryRowContext(ctx, `
 		SELECT b.status, b.start_at, b.end_at, b.location_value,
-         et.id, COALESCE(NULLIF(b.location_type,''),et.location_type), b.payment_status,
+		       et.id, COALESCE(NULLIF(b.location_type,''),et.location_type), b.payment_status, b.updated_at,
 		       et.name, et.slug, et.msg_reminder, et.subj_reminder,
 		       u.name, u.email, COALESCE(u.notify_reminder, 1)
 		FROM bookings b
 		JOIN event_types et ON et.id = b.event_type_id
 		JOIN users u ON u.id = b.host_id
 		WHERE b.id = ?`, p.BookingID).
-		Scan(&status, &startAt, &endAt, &locVal, &eventID, &locationType, &payment,
+		Scan(&status, &startAt, &endAt, &locVal, &eventID, &locationType, &payment, &changedAt,
 			&d.EventTypeName, &d.EventTypeSlug, &msgReminder, &subjReminder,
 			&d.HostName, &d.HostEmail, &notifyReminder)
 	if err == sql.ErrNoRows {
@@ -344,8 +344,20 @@ func (w *Worker) sendReminder(ctx context.Context, payload string) error {
 	if d.EndAt, parseErr = time.Parse(time.RFC3339Nano, endAt); parseErr != nil {
 		return fmt.Errorf("worker: reminder: parse end_at %q: %w", endAt, parseErr)
 	}
-	if p.StartAt != "" && (!w.appointmentReminders[eventID] || (payment != "none" && payment != "paid") || !p.Due(d.StartAt, time.Now())) {
-		return nil
+	if p.StartAt != "" {
+		changed, err := time.Parse(time.RFC3339Nano, changedAt)
+		if err != nil || !w.appointmentReminders[eventID] || (payment != "none" && payment != "paid") || !p.Due(d.StartAt, time.Now()) || !p.Eligible(d.StartAt, changed) {
+			return nil
+		}
+		// Stay inside both the ten-minute grace period and the worker's
+		// thirty-second lease, including time spent preparing the message.
+		deadline := p.Deadline(d.StartAt)
+		if lease := time.Now().Add(20 * time.Second); lease.Before(deadline) {
+			deadline = lease
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline)
+		defer cancel()
 	}
 	if locVal.Valid {
 		d.LocationValue = locVal.String
@@ -369,7 +381,7 @@ func (w *Worker) sendReminder(ctx context.Context, payload string) error {
 	if orgErr != nil {
 		return fmt.Errorf("worker: reminder: load organizer: %w", orgErr)
 	}
-	d.Locale = i18n.Get(locale)
+	d.Locale = i18n.BookingLocale(locale)
 
 	// Brand the reminder email with the instance wordmark/logo/banner. Reminders
 	// used to read business_name/logo_url straight from server_settings here, which
@@ -394,11 +406,11 @@ func (w *Worker) sendReminder(ctx context.Context, payload string) error {
    SELECT EXISTS(SELECT 1 FROM bookings b JOIN users u ON u.id=b.host_id
     JOIN booking_attendees a ON a.booking_id=b.id AND a.is_organizer=1
     WHERE b.id=? AND b.status='confirmed' AND b.start_at=? AND b.payment_status IN ('none','paid')
-     AND u.notify_reminder=1 AND a.email=? AND u.email=?)`,
-			p.BookingID, p.StartAt, d.OrganizerEmail, d.HostEmail).Scan(&current); err != nil {
+     AND u.notify_reminder=1 AND a.email=? AND u.email=? AND b.updated_at=? AND b.location_value IS ?)`,
+			p.BookingID, p.StartAt, d.OrganizerEmail, d.HostEmail, changedAt, locVal).Scan(&current); err != nil {
 			return err
 		}
-		if !current || !p.Due(d.StartAt, time.Now()) {
+		if !current || ctx.Err() != nil || !p.Due(d.StartAt, time.Now()) {
 			return nil
 		}
 		return mailer.SendAppointmentReminder(ctx, w.mailer, d, locale, locationType, p.HoursBefore)

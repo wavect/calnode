@@ -7,6 +7,12 @@ type Notice struct {
 }
 
 func (c Config) Notice(lang string) *Notice {
+	if lang == "es" && c.PrivacyES != "" {
+		return &Notice{Text: "Reservar no equivale a consentir. Para grabar con " + c.ToolName + ", todas las personas presentes deben aceptar de forma individual y voluntaria antes de empezar. La misma reunión está disponible sin grabación. Puedes retirar tu consentimiento en cualquier momento.", Label: "Privacidad y retirada del consentimiento", URL: c.PrivacyES}
+	}
+	if lang == "zh" && c.PrivacyZH != "" {
+		return &Notice{Text: "预约不代表同意录制。使用 " + c.ToolName + " 录制前，所有在场人员均须分别自愿同意。你可以选择相同的会议而不录制，也可随时撤回同意。", Label: "隐私和撤回同意", URL: c.PrivacyZH}
+	}
 	if lang == "de" {
 		return &Notice{
 			Text:  "Die Buchung allein ist keine Einwilligung. Eine Aufzeichnung mit " + c.ToolName + " ist bei Videoanrufen erst zulässig, wenn alle Anwesenden einzeln und freiwillig zugestimmt haben. Das gleiche Gespräch ist ohne Aufzeichnung möglich. Ein Widerruf ist jederzeit möglich.",

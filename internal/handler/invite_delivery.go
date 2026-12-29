@@ -110,6 +110,12 @@ func (h *Handler) applyInviteDelivery(ctx context.Context, d *mailer.BookingData
 // hosts' events are guestless (Calnode-sent or no invite) - without the booker as a guest
 // (see ICSWithoutAttendee).
 func (h *Handler) applyHostInvite(ctx context.Context, d *mailer.BookingData, mode, hostID string) {
+	// A host copy must not inherit the guest's time zone or private action.
+	d.ManageURL = ""
+	var zone string
+	if err := h.db.QueryRowContext(ctx, "SELECT iana_timezone FROM users WHERE id=?", hostID).Scan(&zone); err == nil {
+		d.OrganizerTimezone = zone
+	}
 	d.HideHostInInvite = false
 	d.ICSWithoutAttendee = hostEventsGuestless(mode)
 	d.AttachICS = h.noConnectedDestination(ctx, hostID)

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -101,7 +102,7 @@ func TestAppointmentReminderDelivery(t *testing.T) {
 		{"phone", "de", "Automatische Terminerinnerung", "Wir rufen dich", 1},
 		{"missing", "en", "Automated reminder", "check your invitation", 1},
 		{"unsafe", "en", "Automated reminder", "check your invitation", 1},
-		{"cancel", "en", "", "", 1}, {"stale", "en", "", "", 24}, {"late", "en", "", "", 1}, {"past", "en", "", "", 1},
+		{"cancel", "en", "", "", 1}, {"stale", "en", "", "", 24}, {"moved back", "en", "", "", 1}, {"late", "en", "", "", 1}, {"past", "en", "", "", 1},
 		{"host off", "en", "", "", 24}, {"profile off", "en", "", "", 1}, {"unpaid", "en", "", "", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -123,6 +124,7 @@ func TestAppointmentReminderDelivery(t *testing.T) {
 			exec("INSERT INTO event_types(id,user_id,slug,name,duration_minutes,location_type,msg_reminder,subj_reminder) VALUES('et','host-01','intro','Call & Review',30,'google_meet','custom-note','custom-subject')")
 			exec("INSERT INTO bookings(id,event_type_id,host_id,start_at,end_at,status,location_value) VALUES('bk','et','host-01',?,?,'confirmed','https://meet.example.invalid/room')", start.Format(time.RFC3339), start.Add(30*time.Minute).Format(time.RFC3339))
 			exec("INSERT INTO booking_attendees(id,booking_id,name,email,iana_timezone,is_organizer,locale) VALUES('a','bk','Guest','guest@example.invalid','Europe/Vienna',1,?)", tc.lang)
+			exec("UPDATE bookings SET updated_at=?", start.Add(-48*time.Hour).Format(time.RFC3339))
 			if err := reminder.Schedule(ctx, db, "et", "bk", start, start.Add(-48*time.Hour)); err != nil {
 				t.Fatal(err)
 			}
@@ -134,6 +136,8 @@ func TestAppointmentReminderDelivery(t *testing.T) {
 				exec("UPDATE bookings SET status='cancelled'")
 			case "unpaid":
 				exec("UPDATE bookings SET payment_status='pending'")
+			case "moved back":
+				exec("UPDATE bookings SET updated_at=?", time.Now().UTC().Format(time.RFC3339Nano))
 			case "stale":
 				exec("UPDATE bookings SET start_at=?", start.Add(time.Hour).Format(time.RFC3339))
 			case "phone":
@@ -196,5 +200,44 @@ func TestAppointmentReminderDelivery(t *testing.T) {
 				t.Fatal("unexpected token in queue")
 			}
 		})
+	}
+}
+
+func TestAppointmentConcurrentScheduleAndPoll(t *testing.T) {
+	db, svc := setup(t)
+	ctx := context.Background()
+	start := time.Now().UTC().Truncate(time.Second).Add(59*time.Minute + 500*time.Millisecond)
+	created := start.Add(-48 * time.Hour)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO event_types(id,user_id,slug,name,duration_minutes) VALUES('et','host-01','intro','Call',30)")
+	exec("INSERT INTO bookings(id,event_type_id,host_id,start_at,end_at,status,updated_at) VALUES('bk','et','host-01',?,?,'confirmed',?)", start.Format(time.RFC3339Nano), start.Add(30*time.Minute).Format(time.RFC3339Nano), created.Format(time.RFC3339Nano))
+	exec("INSERT INTO booking_attendees(id,booking_id,name,email,iana_timezone,is_organizer) VALUES('a','bk','Guest','guest@example.invalid','UTC',1)")
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			if err := reminder.Schedule(ctx, db, "et", "bk", start, created); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	var count int
+	var runAt string
+	if err := db.QueryRow("SELECT COUNT(*),max(run_at) FROM jobs WHERE type='reminder.send'").Scan(&count, &runAt); err != nil || count != 2 || runAt != start.Add(-time.Hour+time.Second).Format(time.RFC3339) {
+		t.Fatal(count, runAt, err)
+	}
+	var inboxes [2]captureMailer
+	for i := range inboxes {
+		w := worker.New(db, svc, slog.Default(), worker.WithMailer(&inboxes[i]), worker.WithAppointmentReminders(map[string]bool{"et": true}))
+		wg.Go(func() { w.Poll(ctx) })
+	}
+	wg.Wait()
+	if len(inboxes[0].sent)+len(inboxes[1].sent) != 1 {
+		t.Fatal("duplicate or lost reminder")
 	}
 }

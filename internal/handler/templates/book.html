@@ -251,7 +251,7 @@ body {
           </div>
         </fieldset>
         {{else}}
-        {{with .HandoffNotice}}<p class="hint notice-hint">{{.Text}} <a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Label}}</a></p>{{end}}
+        {{with .HandoffNotice}}<p class="hint notice-hint" data-meeting-notice>{{.Text}} <a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Label}}</a></p>{{end}}
         {{end}}
         <p id="form-error" class="form-error" role="alert"></p>
         <button type="submit" id="submit-btn" class="btn-primary">{{call .T "confirm_booking"}}</button>
@@ -266,8 +266,8 @@ body {
       <div class="confirm-view">
         <h3>{{call .T "booking_confirmed"}}</h3>
         <p class="when" id="confirm-time"></p>
-        <p class="sub">{{call .T "confirmation_email_sent"}}</p>
-        {{with .HandoffNotice}}<p class="hint notice-hint">{{.Text}} <a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Label}}</a></p>{{end}}
+        <p class="sub"></p>
+        {{with .HandoffNotice}}<p class="hint notice-hint" data-meeting-notice>{{.Text}} <a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Label}}</a></p>{{end}}
       </div>
     </div>
 
@@ -690,12 +690,13 @@ body {
   // ── Booking form ──────────────────────────────────────────────────────────
   const choice = $('booking-choice');
   function refreshChoice() {
+    document.querySelectorAll('[data-meeting-notice]').forEach(n => { n.hidden = !!$('f-phone')?.value.trim(); });
     if (!choice) return;
     choice.querySelectorAll('input').forEach(radio => { radio.checked = false; });
     choice.hidden = choice.disabled = !!$('f-phone')?.value.trim();
   }
+  $('f-phone')?.addEventListener('input', refreshChoice);
   if (choice) {
-    $('f-phone')?.addEventListener('input', refreshChoice);
     $('f-email').addEventListener('input', refreshChoice);
     window.addEventListener('pageshow', refreshChoice);
     refreshChoice();

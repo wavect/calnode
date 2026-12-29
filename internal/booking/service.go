@@ -171,15 +171,6 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (*Booking, error) 
 		return nil, fmt.Errorf("booking: insert: %w", err)
 	}
 
-	if p.HandoffKind != "" {
-		if _, err = tx.ExecContext(ctx, `
-            INSERT INTO booking_handoff (booking_id,kind,expires_at,consent_version,consent_lang,consent_accepted,consent_revision)
-            VALUES (?,?,?,?,?,?,CASE WHEN ? IS NOT NULL THEN 1 ELSE 0 END)`,
-			bookingID, p.HandoffKind, p.EndAt.Add(24*time.Hour).Unix(), p.ConsentVersion, p.ConsentLang, p.ConsentAccepted, p.ConsentAccepted); err != nil {
-			return nil, fmt.Errorf("booking: enqueue handoff: %w", err)
-		}
-	}
-
 	// Record every attending host; the primary mirrors bookings.host_id.
 	for _, hostID := range assigned {
 		isPrimary := 0
@@ -208,6 +199,17 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (*Booking, error) 
 		uid.New(), bookingID, p.Organizer.Name, p.Organizer.Email, tz, locale)
 	if err != nil {
 		return nil, fmt.Errorf("booking: insert attendee: %w", err)
+	}
+
+	// Enrol after constructing the initial roster. Subsequent roster
+	// changes invalidate affirmative evidence, even before the first poll.
+	if p.HandoffKind != "" {
+		if _, err = tx.ExecContext(ctx, `
+            INSERT INTO booking_handoff (booking_id,kind,expires_at,consent_version,consent_lang,consent_accepted,consent_revision)
+            VALUES (?,?,?,?,?,?,CASE WHEN ? IS NOT NULL THEN 1 ELSE 0 END)`,
+			bookingID, p.HandoffKind, p.EndAt.Add(24*time.Hour).Unix(), p.ConsentVersion, p.ConsentLang, p.ConsentAccepted, p.ConsentAccepted); err != nil {
+			return nil, fmt.Errorf("booking: enqueue handoff: %w", err)
+		}
 	}
 
 	for _, ans := range p.Answers {

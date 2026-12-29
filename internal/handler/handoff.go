@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 
+	"github.com/calnode/calnode/internal/booking"
 	"github.com/calnode/calnode/internal/handoff"
 	"github.com/calnode/calnode/internal/i18n"
 	"github.com/calnode/calnode/internal/mailer"
@@ -38,4 +39,14 @@ func (h *Handler) inviteDescription(ctx context.Context, id string, loc *i18n.Lo
 	d := mailer.BookingData{BookingID: id, Locale: loc}
 	d.Notice = h.handoffNotice(ctx, id, d.LocaleCode())
 	return d.InviteDescription()
+}
+
+// currentNotification discards a delayed callback after another reschedule
+// or cancellation. Compare instants as the DB can store fractional seconds.
+func (h *Handler) currentNotification(ctx context.Context, b *booking.Booking) bool {
+	if !h.appointmentReminders[b.EventTypeID] && h.handoff.Events[b.EventTypeID] == "" {
+		return true
+	}
+	current, err := h.bookingSvc.Get(ctx, b.ID)
+	return err == nil && current.Status == "confirmed" && current.StartAt.Equal(b.StartAt) && current.EndAt.Equal(b.EndAt) && current.UpdatedAt.Equal(b.UpdatedAt)
 }

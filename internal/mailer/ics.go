@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // BuildICS renders an RFC 5545 iCalendar for the booking using the given METHOD:
@@ -38,8 +39,11 @@ func BuildICS(d BookingData, method string) []byte {
 	writeICSLine(&b, "DTEND:"+d.EndAt.UTC().Format(icsTimeLayout))
 	writeICSLine(&b, "SUMMARY:"+escapeICSText(d.EventTypeName))
 	desc := d.calDetails()
+	if status == "CANCELLED" {
+		desc = d.Tf("email_booking_with", d.HostName)
+	}
 	writeICSLine(&b, "DESCRIPTION:"+escapeICSText(desc))
-	if d.LocationValue != "" {
+	if d.LocationValue != "" && status != "CANCELLED" {
 		writeICSLine(&b, "LOCATION:"+escapeICSText(d.LocationValue))
 	}
 	orgName, orgEmail := d.HostName, d.HostEmail
@@ -87,6 +91,7 @@ func escapeICSText(s string) string {
 	s = strings.ReplaceAll(s, ",", `\,`)
 	s = strings.ReplaceAll(s, "\r\n", `\n`)
 	s = strings.ReplaceAll(s, "\n", `\n`)
+	s = strings.ReplaceAll(s, "\r", `\n`)
 	return s
 }
 
@@ -94,31 +99,25 @@ func escapeICSText(s string) string {
 // commas, or colons can't break parsing. Double quotes aren't allowed inside a
 // quoted param value, so they're stripped.
 func escapeICSParam(s string) string {
-	return `"` + strings.ReplaceAll(s, `"`, "") + `"`
+	return `"` + strings.NewReplacer(`"`, "", "\r", " ", "\n", " ").Replace(s) + `"`
 }
 
-// writeICSLine appends a content line, folding it to ≤75 octets per RFC 5545 §3.1
-// (continuation lines begin with a single space) and terminating with CRLF. Folds
-// on octet boundaries; our values are URLs/ASCII names, so this won't split a
-// multi-byte rune in practice.
+// Fold by octets without splitting a UTF-8 character in localized notices.
 func writeICSLine(b *strings.Builder, line string) {
-	const max = 75
-	if len(line) <= max {
-		b.WriteString(line)
-		b.WriteString("\r\n")
-		return
-	}
-	b.WriteString(line[:max])
-	b.WriteString("\r\n")
-	rest := line[max:]
-	for len(rest) > 0 {
-		n := max - 1 // leading space consumes one octet of the 75-octet budget
-		if len(rest) < n {
-			n = len(rest)
+	limit := 75
+	for len(line) > limit {
+		n := limit
+		for n > 0 && !utf8.RuneStart(line[n]) {
+			n--
 		}
-		b.WriteString(" ")
-		b.WriteString(rest[:n])
-		b.WriteString("\r\n")
-		rest = rest[n:]
+		if n == 0 {
+			n = limit
+		}
+		b.WriteString(line[:n])
+		b.WriteString("\r\n ")
+		line = line[n:]
+		limit = 74
 	}
+	b.WriteString(line)
+	b.WriteString("\r\n")
 }
