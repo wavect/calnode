@@ -132,10 +132,12 @@ func (g *generation) fresh(ctx context.Context, dir string) bool {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	var stale bool
-	err = g.db.QueryRowContext(ctx, `SELECT EXISTS(
+	var count int
+	err = g.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM booking_handoff WHERE revision>0), EXISTS(
  SELECT 1 FROM booking_handoff h LEFT JOIN bookings b ON h.booking_id=b.id
- WHERE h.retired=0 AND h.revision>0 AND (h.fingerprint IS NULL OR h.consent_revision<>1 OR b.id IS NULL OR b.status<>'confirmed'))`).Scan(&stale)
-	return err == nil && !stale
+ WHERE h.retired=0 AND h.revision>0 AND (h.fingerprint IS NULL OR h.consent_revision<>1 OR b.id IS NULL OR b.status<>'confirmed'))`).Scan(&count, &stale)
+	age := time.Since(g.at)
+	return err == nil && !stale && count == g.count && age >= 0 && age < 45*time.Second
 }
 
 func (g *generation) add(e event, line []byte) error {

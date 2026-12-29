@@ -77,6 +77,7 @@ type Answer struct {
 // CreateParams is the input to Service.Create.
 type CreateParams struct {
 	ConsentVersion, ConsentLang string
+	OfferHash                   []byte // v3 localized notice, without the ephemeral token
 	PresentationHash            []byte // v3 only, permits an explicitly unanswered offer
 	ConsentAccepted             *bool  // nil with no presentation means absent
 	HandoffKind                 string // set only by server configuration, never by the booker

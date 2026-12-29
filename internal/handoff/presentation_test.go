@@ -2,9 +2,11 @@ package handoff
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +24,13 @@ func TestPresentedChoiceProof(t *testing.T) {
 		if v, l, a, h := cfg.PresentedChoice("first", raw); v != cfg.Version || l != lang || a != nil || len(h) != 32 {
 			t.Fatal("missing valid blank")
 		}
+		// Even a genuine, unexpired token from an earlier wording must be
+		// rejected when the operator kept the same version identifier.
+		data, err := base64.RawURLEncoding.DecodeString(offer.PresentationToken)
+		check(t, err)
+		prior := cfg.Offer(lang)
+		prior.Details = "Earlier notice"
+		old := signedOffer("first", prior, data[:24])
 		changed := cfg
 		changed.Operator = "Different"
 		expired := signedOffer("first", cfg.Offer(lang), make([]byte, 24))
@@ -30,6 +39,7 @@ func TestPresentedChoiceProof(t *testing.T) {
 			id  string
 			raw json.RawMessage
 		}{
+			{cfg, "first", bytes.Replace(raw, []byte(offer.PresentationToken), []byte(old), 1)},
 			{cfg, "second", raw}, {changed, "first", raw}, {cfg, "first", bytes.Replace(raw, []byte(offer.PresentationToken), []byte(expired), 1)},
 			{cfg, "first", bytes.Replace(raw, []byte(`"accepted"`), []byte(`"accepted":true,"accepted"`), 1)},
 		} {
@@ -90,6 +100,14 @@ func TestOptionalRetiresUnsupportedRoster(t *testing.T) {
 	for _, stmt := range []string{
 		"UPDATE booking_attendees SET email='host@example.invalid'",
 		"UPDATE booking_attendees SET email='changed@example.invalid'",
+		"UPDATE bookings SET location_type='phone'",
+		"UPDATE bookings SET payment_status='pending'",
+		"UPDATE users SET archived_at=CURRENT_TIMESTAMP",
+		"UPDATE event_types SET archived_at=CURRENT_TIMESTAMP",
+		"UPDATE event_types SET price_cents=500",
+		"UPDATE event_types SET location_type='zoom'",
+		"UPDATE event_types SET price_cents=500; UPDATE event_types SET price_cents=0",
+		"UPDATE booking_handoff SET offer_hash=NULL",
 		"UPDATE users SET email='changed@example.invalid'",
 		"INSERT INTO booking_attendees(id,booking_id,name,email) SELECT 'a',id,'Guest','other@example.invalid' FROM bookings",
 		"UPDATE bookings SET location_value='https://example.invalid/'",
@@ -102,6 +120,38 @@ func TestOptionalRetiresUnsupportedRoster(t *testing.T) {
 		for range 2 {
 			f.sync(t, f.start)
 			f.verifyRetired(t, 2)
+		}
+	}
+}
+
+func TestOptionalTermsCannotRevive(t *testing.T) {
+	yes, no := true, false
+	for _, answer := range []*bool{&yes, &no, nil} {
+		f := setupChoice(t, "intro", "example-v3", "de", answer)
+		f.setURL(t, "https://meet.google.com/abc-defg-hij")
+		f.sync(t, f.start)
+		f.cfg.PrivacyDE = "https://example.invalid/new-terms"
+		f.sync(t, f.start)
+		f.verifyRetired(t, 2)
+		f.cfg.PrivacyDE = ""
+		f.sync(t, f.start)
+		f.verifyRetired(t, 2)
+	}
+}
+
+func TestOptionalLocalizedLimits(t *testing.T) {
+	c := Config{Version: "example-v3", Operator: "Example"}
+	for lang, words := range map[string][]string{
+		"de": {"mindestens zwei Personen", "fünf Minuten", "sofort", "Empfängerprüfung", "sieben Tage nach Freigabe"},
+		"en": {"at least two people", "five minutes", "immediately", "recipient check", "seven days from release"},
+		"es": {"al menos dos personas", "cinco minutos", "de inmediato", "destinatario", "siete días desde su concesión"},
+		"zh": {"至少有两人", "五分钟", "立即停止", "接收者身份", "从发布起最长七天"},
+	} {
+		o := c.Offer(lang)
+		for _, word := range words {
+			if !strings.Contains(o.Details, word) {
+				t.Errorf("missing %s disclosure: %s", lang, word)
+			}
 		}
 	}
 }

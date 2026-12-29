@@ -65,6 +65,13 @@ func TestOptionalHandoffRollback(t *testing.T) {
 	if _, err := database.Exec(`INSERT INTO booking_handoff (booking_id,kind,expires_at,consent_version,consent_revision,consent_accepted,presentation_hash) VALUES('new','intro',2000000000,'example-v3',1,1,zeroblob(32))`); err != nil {
 		t.Fatal(err)
 	}
+	if err := goose.UpTo(database, "migrations", 78); err != nil {
+		t.Fatal(err)
+	}
+	var active int
+	if err := database.QueryRow("SELECT count(*) FROM booking_handoff WHERE booking_id='new' AND consent_revision<>0").Scan(&active); err != nil || active != 0 {
+		t.Fatal("pre-binding choice survived upgrade", err)
+	}
 	if err := goose.DownTo(database, "migrations", 76); err != nil {
 		t.Fatal(err)
 	}

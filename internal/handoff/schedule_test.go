@@ -117,6 +117,22 @@ func TestPrivateSchedule(t *testing.T) {
 	if got := get(client, "GET", "", 200); !strings.Contains(got, `"accepted":true`) || !strings.HasSuffix(got, "{\"count\":1}\n") || strings.Contains(got, "token") {
 		t.Fatal("invalid feed")
 	}
+	// A committed move, even before reconciliation, blocks the old feed.
+	next := f.start.Add(time.Hour)
+	_, err = booking.New(f.db).Reschedule(t.Context(), f.id, next, next.Add(30*time.Minute))
+	check(t, err)
+	get(client, "GET", "", 503)
+	f.sync(t, time.Now())
+	if got := get(client, "GET", "", 200); !strings.Contains(got, `"revision":2`) || !strings.Contains(got, `"accepted":true`) {
+		t.Fatal("reschedule lost evidence")
+	}
+	_, err = f.db.Exec("UPDATE booking_attendees SET iana_timezone='Europe/Vienna'")
+	check(t, err)
+	get(client, "GET", "", 503)
+	f.sync(t, time.Now())
+	if got := get(client, "GET", "", 200); !strings.Contains(got, `"timezone":"Europe/Vienna"`) {
+		t.Fatal("stale time zone")
+	}
 	check(t, os.Remove(filepath.Join(f.cfg.Dir, ".ready")))
 	get(client, "GET", "", 503)
 	f.sync(t, time.Now().Add(-46*time.Second))

@@ -86,7 +86,9 @@
         !['notice_version', 'label', 'details', 'yes_label', 'no_label', 'privacy_url', 'privacy_label'].every(function (key) {
           return typeof o[key] === 'string' && o[key].trim();
         }) || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,60}-v[23]$/.test(o.notice_version)) return false;
-    if (o.notice_version.endsWith('-v3') && !/^[A-Za-z0-9_-]{75}$/.test(o.presentation_token)) return false;
+    if (o.notice_version.endsWith('-v3')) {
+      if (typeof o.presentation_token !== 'string' || !/^[A-Za-z0-9_-]{75}$/.test(o.presentation_token)) return false;
+    } else if (o.presentation_token !== undefined) return false;
     try {
       var u = new URL(o.privacy_url);
       return u.protocol === 'https:' && !u.username && !u.password && !u.search;
@@ -663,7 +665,7 @@
         choice.addEventListener('change', function () { choiceRevision++; });
         var refreshChoice = function () {
           choiceRevision++;
-          choice.querySelectorAll('input').forEach(function (radio) { radio.checked = false; });
+          resetChoice(choice);
           choice.hidden = choice.disabled = !!phone.value.trim();
         };
         phone.addEventListener('input', refreshChoice);

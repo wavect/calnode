@@ -59,6 +59,10 @@ func (h *Handler) claimIdempotencyKey(ctx context.Context, key, reqHash string) 
 
 // finishIdempotencyKey records the final response so future retries replay it.
 func (h *Handler) finishIdempotencyKey(ctx context.Context, key string, status int, body []byte, bookingID string) error {
+	// A disconnected client may be about to retry a committed booking.
+	// Finish the replay record even if the request has already gone away.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
 	_, err := h.db.ExecContext(ctx, `
 		UPDATE idempotency_keys SET status_code = ?, response_body = ?, booking_id = ?
 		WHERE idempotency_key = ?`, status, string(body), bookingID, key)

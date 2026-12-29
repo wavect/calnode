@@ -218,7 +218,8 @@ func snapshot(ctx context.Context, db *sql.DB, cfg Config, id string, now time.T
 	}
 	defer tx.Rollback()
 	var revision, expires int64
-	var retired, presented bool
+	var retired, presented, eligible bool
+	var notice []byte
 	var previous []byte
 	var eventID, status, start, end string
 	var choice bookingConsent
@@ -229,17 +230,21 @@ func snapshot(ctx context.Context, db *sql.DB, cfg Config, id string, now time.T
         SELECT h.kind, h.revision, h.fingerprint, h.expires_at, h.retired,
                COALESCE(b.event_type_id,''), COALESCE(b.status,''), COALESCE(b.start_at,''),
                COALESCE(b.end_at,''), COALESCE(b.location_value,''),
-               h.consent_version,h.consent_lang,h.consent_revision,h.consent_accepted,COALESCE(b.created_at,''),h.presentation_hash IS NOT NULL
+               h.consent_version,h.consent_lang,h.consent_revision,h.consent_accepted,COALESCE(b.created_at,''),h.presentation_hash IS NOT NULL,
+               h.offer_hash, EXISTS(SELECT 1 FROM event_types et JOIN users u ON u.id=b.host_id
+                  WHERE et.id=b.event_type_id AND et.price_cents=0 AND et.location_type='google_meet'
+                    AND et.archived_at IS NULL AND u.archived_at IS NULL
+                    AND b.payment_status='none' AND b.location_type='google_meet')
         FROM booking_handoff h LEFT JOIN bookings b ON b.id=h.booking_id
         WHERE h.booking_id=?`, id).
-		Scan(&e.Kind, &revision, &previous, &expires, &retired, &eventID, &status, &start, &end, &e.URL, &choice.Version, &choice.Lang, &consentRevision, &accepted, &choice.At, &presented)
+		Scan(&e.Kind, &revision, &previous, &expires, &retired, &eventID, &status, &start, &end, &e.URL, &choice.Version, &choice.Lang, &consentRevision, &accepted, &choice.At, &presented, &notice, &eligible)
 	if err != nil {
 		return e, false, err
 	}
 	// Only initial, valid presentations can enter the optional feed.
 	// Switching versions must not re-enrol old bookings.
 	optional := cfg.Optional() || presented
-	cancel := optional && (!cfg.Optional() || !presented || consentRevision != 1 || choice.Version != cfg.Version || cfg.Offer(choice.Lang) == nil)
+	cancel := optional && (!cfg.Optional() || !presented || !eligible || len(notice) != sha256.Size || !bytes.Equal(notice, cfg.OfferHash(choice.Lang)) || consentRevision != 1 || choice.Version != cfg.Version || cfg.Offer(choice.Lang) == nil)
 	cancel = cancel || retired || status != "confirmed" || cfg.Events[eventID] != e.Kind
 	if !cancel {
 		s, startErr := time.Parse(time.RFC3339, start)

@@ -32,6 +32,24 @@ func (c Config) Present(eventID, lang string) *Offer {
 	return offer
 }
 
+// OfferHash binds stored answers to the exact notice, including privacy link.
+// Presentation tokens are intentionally absent so retries and restarts are stable.
+func (c Config) OfferHash(lang string) []byte {
+	if !c.Optional() {
+		return nil
+	}
+	offer := c.Offer(lang)
+	if offer == nil {
+		return nil
+	}
+	data, err := json.Marshal(offer)
+	if err != nil {
+		return nil
+	}
+	sum := sha256.Sum256(data)
+	return sum[:]
+}
+
 func signedOffer(eventID string, o *Offer, prefix []byte) string {
 	h := hmac.New(sha256.New, presentationKey)
 	h.Write(prefix)

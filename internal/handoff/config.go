@@ -59,6 +59,10 @@ func Load() (Config, error) {
 		}
 		c.Events[id] = kind
 	}
+	// Do not silently downgrade a misconfigured offer to a legacy export.
+	if os.Getenv("BOOKING_HANDOFF_LOCAL_CONSENT") == "true" && c.Version == "" {
+		clear(c.Events)
+	}
 	if err := checkDir(c.Dir); err != nil {
 		return Config{}, err
 	}

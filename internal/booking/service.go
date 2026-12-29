@@ -205,9 +205,9 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (*Booking, error) 
 	// changes invalidate affirmative evidence, even before the first poll.
 	if p.HandoffKind != "" {
 		if _, err = tx.ExecContext(ctx, `
-            INSERT INTO booking_handoff (booking_id,kind,expires_at,consent_version,consent_lang,consent_accepted,consent_revision,presentation_hash)
-            VALUES (?,?,?,?,?,?,CASE WHEN ? IS NOT NULL OR ? IS NOT NULL THEN 1 ELSE 0 END,?) ON CONFLICT(presentation_hash) DO NOTHING`,
-			bookingID, p.HandoffKind, p.EndAt.Add(24*time.Hour).Unix(), p.ConsentVersion, p.ConsentLang, p.ConsentAccepted, p.ConsentAccepted, p.PresentationHash, p.PresentationHash); err != nil {
+            INSERT INTO booking_handoff (booking_id,kind,expires_at,consent_version,consent_lang,consent_accepted,consent_revision,presentation_hash,offer_hash)
+            VALUES (?,?,?,?,?,?,CASE WHEN ? IS NOT NULL OR ? IS NOT NULL THEN 1 ELSE 0 END,?,?) ON CONFLICT(presentation_hash) DO NOTHING`,
+			bookingID, p.HandoffKind, p.EndAt.Add(24*time.Hour).Unix(), p.ConsentVersion, p.ConsentLang, p.ConsentAccepted, p.ConsentAccepted, p.PresentationHash, p.PresentationHash, p.OfferHash); err != nil {
 			return nil, fmt.Errorf("booking: enqueue handoff: %w", err)
 		}
 	}

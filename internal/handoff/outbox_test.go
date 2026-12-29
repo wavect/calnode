@@ -51,8 +51,8 @@ func TestHandoffOptIn(t *testing.T) {
 		t.Setenv("BOOKING_HANDOFF_CONSENT_VERSION", bad)
 		legacy, err := Load()
 		check(t, err)
-		if legacy.Offer("de") != nil || legacy.Events[id] != "technical" {
-			t.Fatal("old disclosure should disable only the choice")
+		if legacy.Offer("de") != nil || len(legacy.Events) != 0 {
+			t.Fatal("an invalid local notice must not fall through to the legacy export")
 		}
 	}
 	t.Setenv("BOOKING_HANDOFF_CONSENT_VERSION", "example-v2")
@@ -108,7 +108,7 @@ func setupChoice(t *testing.T, kind, version, lang string, accepted *bool) fixtu
 	host, et := uid.New(), uid.New()
 	_, err = database.Exec("INSERT INTO users (id,email,name,iana_timezone) VALUES (?,'host@example.invalid','Host','UTC')", host)
 	check(t, err)
-	_, err = database.Exec("INSERT INTO event_types (id,user_id,slug,name,duration_minutes) VALUES (?,?,'demo','Call',30)", et, host)
+	_, err = database.Exec("INSERT INTO event_types (id,user_id,slug,name,duration_minutes,location_type) VALUES (?,?,'demo','Call',30,'google_meet')", et, host)
 	check(t, err)
 	start := time.Date(2030, 4, 4, 10, 0, 0, 0, time.FixedZone("CEST", 7200))
 	var presentation []byte
@@ -116,7 +116,7 @@ func setupChoice(t *testing.T, kind, version, lang string, accepted *bool) fixtu
 		presentation = make([]byte, 32)
 	}
 	b, err := booking.New(database).Create(t.Context(), booking.CreateParams{
-		PresentationHash: presentation, EventTypeID: et, HostIDs: []string{host}, StartAt: start, EndAt: start.Add(30 * time.Minute),
+		PresentationHash: presentation, OfferHash: Config{Version: version}.OfferHash(lang), EventTypeID: et, HostIDs: []string{host}, StartAt: start, EndAt: start.Add(30 * time.Minute),
 		LocationType: "google_meet", HandoffKind: kind, ConsentVersion: version, ConsentLang: lang, ConsentAccepted: accepted,
 		Organizer: booking.Attendee{Name: "Private name", Email: "booker@example.invalid", Locale: "de"},
 	})

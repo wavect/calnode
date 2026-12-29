@@ -45,7 +45,7 @@ func TestOptionalPresentation(t *testing.T) {
 			t.Fatal("choice must be optional and empty")
 		}
 	}
-	if !strings.Contains(page, "Bei Nein oder ohne Auswahl") || !strings.Contains(page, "auch wenn sich der Termin verschiebt") {
+	if !strings.Contains(page, "Bei Nein oder ohne Auswahl") || !strings.Contains(page, "Verschiebung derselben Buchung") || !strings.Contains(page, "fünf Minuten") || !strings.Contains(page, "sieben Tage nach Freigabe") {
 		t.Fatal("missing disclosure")
 	}
 	var reused string
@@ -100,7 +100,7 @@ func TestOptionalPresentation(t *testing.T) {
 				t.Fatal(err)
 			}
 			var got int
-			if err := db.QueryRow(`SELECT CASE WHEN h.booking_id IS NULL THEN -2 WHEN h.consent_revision=1 AND length(h.presentation_hash)=32 THEN coalesce(h.consent_accepted,-1) ELSE -3 END FROM bookings b LEFT JOIN booking_handoff h ON h.booking_id=b.id WHERE b.id=?`, b.ID).Scan(&got); err != nil || got != test.want {
+			if err := db.QueryRow(`SELECT CASE WHEN h.booking_id IS NULL THEN -2 WHEN h.consent_revision=1 AND length(h.presentation_hash)=32 AND length(h.offer_hash)=32 THEN coalesce(h.consent_accepted,-1) ELSE -3 END FROM bookings b LEFT JOIN booking_handoff h ON h.booking_id=b.id WHERE b.id=?`, b.ID).Scan(&got); err != nil || got != test.want {
 				t.Fatal(test.name, got, err)
 			}
 		}

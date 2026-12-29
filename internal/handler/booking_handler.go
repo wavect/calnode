@@ -974,6 +974,7 @@ func (h *Handler) CreateBooking(w http.ResponseWriter, r *http.Request) {
 	b, err := h.bookingSvc.Create(r.Context(), booking.CreateParams{
 		HandoffKind:      h.enrolledKind(et, presentation),
 		PresentationHash: presentation,
+		OfferHash:        h.handoff.OfferHash(lang),
 		ConsentAccepted:  accepted,
 		ConsentVersion:   version,
 		ConsentLang:      lang,
