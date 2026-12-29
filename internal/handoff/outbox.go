@@ -22,7 +22,6 @@ type attendee struct {
 }
 
 type event struct {
-	Consent   *bookingConsent `json:"booking_consent,omitempty"`
 	ID        string          `json:"id"`
 	Revision  int64           `json:"revision"`
 	Cancelled bool            `json:"cancelled,omitempty"`
@@ -31,6 +30,7 @@ type event struct {
 	URL       string          `json:"url,omitempty"`
 	Kind      string          `json:"kind,omitempty"`
 	Attendees []attendee      `json:"attendees,omitempty"`
+	Consent   *bookingConsent `json:"booking_consent,omitempty"`
 }
 
 // Only canonical Meet join links. Never forward arbitrary URLs, query strings,
@@ -183,15 +183,16 @@ func snapshot(ctx context.Context, db *sql.DB, cfg Config, id string, now time.T
 	var eventID, status, start, end string
 	var choice bookingConsent
 	var consentRevision int64
+	var accepted sql.NullBool
 	e.ID = id
 	err = tx.QueryRowContext(ctx, `
         SELECT h.kind, h.revision, h.fingerprint, h.expires_at, h.retired,
                COALESCE(b.event_type_id,''), COALESCE(b.status,''), COALESCE(b.start_at,''),
                COALESCE(b.end_at,''), COALESCE(b.location_value,''),
-               h.consent_version,h.consent_lang,h.consent_revision,COALESCE(b.created_at,'')
+               h.consent_version,h.consent_lang,h.consent_revision,h.consent_accepted,COALESCE(b.created_at,'')
         FROM booking_handoff h LEFT JOIN bookings b ON b.id=h.booking_id
         WHERE h.booking_id=?`, id).
-		Scan(&e.Kind, &revision, &previous, &expires, &retired, &eventID, &status, &start, &end, &e.URL, &choice.Version, &choice.Lang, &consentRevision, &choice.At)
+		Scan(&e.Kind, &revision, &previous, &expires, &retired, &eventID, &status, &start, &end, &e.URL, &choice.Version, &choice.Lang, &consentRevision, &accepted, &choice.At)
 	if err != nil {
 		return e, false, err
 	}
@@ -236,7 +237,10 @@ func snapshot(ctx context.Context, db *sql.DB, cfg Config, id string, now time.T
 		}
 		e = event{ID: id, Cancelled: true}
 	}
-	if !cancel && consentRevision == 1 && revision <= 1 && choice.Version == cfg.Version && cfg.Offer(choice.Lang) != nil {
+	// A no remains a suppression signal. Never reuse an earlier yes on a new revision.
+	if !cancel && consentRevision == 1 && accepted.Valid && (!accepted.Bool || revision <= 1) &&
+		choice.Version == cfg.Version && cfg.Offer(choice.Lang) != nil {
+		choice.Accepted = accepted.Bool
 		// participants orders the booker first. Only the server supplies the
 		// address, creation timestamp and verification status.
 		choice.Email = e.Attendees[0].Email
@@ -249,7 +253,7 @@ func snapshot(ctx context.Context, db *sql.DB, cfg Config, id string, now time.T
 	digest := sha256.Sum256(payload)
 	if !bytes.Equal(previous, digest[:]) {
 		revision++
-		if revision > 1 && e.Consent != nil {
+		if revision > 1 && e.Consent != nil && e.Consent.Accepted {
 			e.Consent = nil
 			payload, err = json.Marshal(e)
 			if err != nil {

@@ -242,13 +242,14 @@ body {
         </div>
         {{end}}
         {{with .ConsentOffer}}
-        <div class="field booking-choice" id="booking-choice" lang="{{.Lang}}">
-          <div class="field-checkbox">
-            <input id="recording-choice" type="checkbox" autocomplete="off" aria-describedby="recording-details" data-version="{{.Version}}" data-lang="{{.Lang}}">
-            <label for="recording-choice">{{.Label}}</label>
-          </div>
+        <fieldset class="booking-choice" id="booking-choice" lang="{{.Lang}}" aria-describedby="recording-details" data-version="{{.Version}}" data-lang="{{.Lang}}">
+          <legend>{{.Label}}</legend>
           <p id="recording-details">{{.Details}} <a href="{{.PrivacyURL}}" target="_blank" rel="noopener noreferrer">{{.PrivacyLabel}}</a></p>
-        </div>
+          <div class="booking-options">
+            <label><input type="radio" name="recording-choice" value="yes" required autocomplete="off">{{.YesLabel}}</label>
+            <label><input type="radio" name="recording-choice" value="no" required autocomplete="off">{{.NoLabel}}</label>
+          </div>
+        </fieldset>
         {{else}}
         {{with .HandoffNotice}}<p class="hint notice-hint">{{.Text}} <a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Label}}</a></p>{{end}}
         {{end}}
@@ -674,7 +675,7 @@ body {
     if (i < 0 || i >= slotsCache.length) return;
     if (slotsCache[i].taken) return; // never bookable, whatever route got us here
     pickedSlot = slotsCache[i];
-    if ($('recording-choice')) $('recording-choice').checked = false;
+    refreshChoice();
     renderHosts(pickedSlot.host_ids);
     document.querySelectorAll('.slot-btn').forEach(b =>
       b.classList.toggle('sel', Number(b.dataset.i) === i)
@@ -687,13 +688,13 @@ body {
   $('cal-back-btn').addEventListener('click', () => setStep('cal'));
 
   // ── Booking form ──────────────────────────────────────────────────────────
-  const choice = $('recording-choice');
+  const choice = $('booking-choice');
+  function refreshChoice() {
+    if (!choice) return;
+    choice.querySelectorAll('input').forEach(radio => { radio.checked = false; });
+    choice.hidden = choice.disabled = !!$('f-phone')?.value.trim();
+  }
   if (choice) {
-    const refreshChoice = () => {
-      choice.checked = false;
-      choice.disabled = !!$('f-phone')?.value.trim();
-      $('booking-choice').hidden = choice.disabled;
-    };
     $('f-phone')?.addEventListener('input', refreshChoice);
     $('f-email').addEventListener('input', refreshChoice);
     window.addEventListener('pageshow', refreshChoice);
@@ -709,6 +710,17 @@ body {
     if (!form.name.value.trim() || !form.email.value.trim()) {
       errEl.textContent = t('required_fields_error');
       return;
+    }
+
+    let decision;
+    if (choice && !form.elements.phone?.value.trim()) {
+      if (choice.disabled) refreshChoice();
+      const selected = choice.querySelector('input:checked');
+      if (!selected) {
+        choice.querySelector('input').reportValidity();
+        return;
+      }
+      decision = { accepted: selected.value === 'yes', notice_version: choice.dataset.version, lang: choice.dataset.lang };
     }
 
     // Collect intake question answers and validate required fields.
@@ -747,9 +759,7 @@ body {
           name: form.name.value.trim(),
           email: form.email.value.trim(),
           phone: form.elements.phone?.value.trim() || "",
-          booking_consent: choice?.checked && !choice.disabled && !form.elements.phone?.value.trim()
-            ? { accepted: true, notice_version: choice.dataset.version, lang: choice.dataset.lang }
-            : undefined,
+          booking_consent: decision,
           timezone: TZ,
           language: LOCALE,
           hp_extra: form.hp_extra.value,

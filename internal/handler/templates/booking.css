@@ -277,11 +277,15 @@
   transition: border-color .12s;
 }
 .field select:focus { border-color: #111827; }
+.booking-choice { border: 0; min-width: 0; padding: 0; margin: 1rem 0 .75rem; color: #374151; line-height: 1.45; overflow-wrap: anywhere; }
 .booking-choice[hidden] { display: none; }
-.booking-choice .field-checkbox { align-items: flex-start; line-height: 1.4; }
-.booking-choice .field-checkbox input[type="checkbox"] { margin-top: .15rem; }
-.booking-choice p { color: #4b5563; font-size: .8125rem; line-height: 1.45; margin: .25rem 0 0; overflow-wrap: anywhere; }
+.booking-choice legend { font-size: .9375rem; font-weight: 600; padding: 0; color: #111827; }
+.booking-choice p { color: #4b5563; font-size: .8125rem; margin: .4rem 0 .75rem; }
 .booking-choice a { color: inherit; text-decoration: underline; }
+.booking-options { display: grid; grid-auto-rows: 1fr; gap: .4rem; }
+.booking-choice label { display: flex; align-items: center; gap: .55rem; min-height: 44px; margin: 0; padding: .65rem; border: 1px solid #d1d5db; border-radius: 8px; font-size: .875rem; cursor: pointer; }
+.booking-choice label:focus-within { outline: 2px solid #374151; outline-offset: 2px; }
+.booking-choice input[type="radio"] { flex: 0 0 1rem; width: 1rem; height: 1rem; margin: .13rem 0 0; }
 .field-checkbox { display: flex; align-items: center; gap: .5rem; margin-top: .25rem; }
 .field-checkbox input[type="checkbox"] { width: 15px; height: 15px; flex-shrink: 0; margin: 0; cursor: pointer; }
 .field-checkbox label { font-size: .875rem; color: #374151; margin: 0; cursor: pointer; }

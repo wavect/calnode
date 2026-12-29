@@ -47,11 +47,15 @@ func TestHandoffOptIn(t *testing.T) {
 		t.Fatal("choice requires separate activation")
 	}
 	t.Setenv("BOOKING_HANDOFF_LOCAL_CONSENT", "true")
-	t.Setenv("BOOKING_HANDOFF_CONSENT_VERSION", "")
-	if _, err := Load(); err == nil {
-		t.Fatal("missing disclosure version accepted")
+	for _, bad := range []string{"", "example-v1", "invalid", "example-v2-extra"} {
+		t.Setenv("BOOKING_HANDOFF_CONSENT_VERSION", bad)
+		legacy, err := Load()
+		check(t, err)
+		if legacy.Offer("de") != nil || legacy.Events[id] != "technical" {
+			t.Fatal("old disclosure should disable only the choice")
+		}
 	}
-	t.Setenv("BOOKING_HANDOFF_CONSENT_VERSION", "example-v1")
+	t.Setenv("BOOKING_HANDOFF_CONSENT_VERSION", "example-v2")
 	t.Setenv("BOOKING_HANDOFF_OPERATOR", "Example")
 	t.Setenv("BOOKING_HANDOFF_PRIVACY_ES", "https://example.invalid/es/privacy")
 	t.Setenv("BOOKING_HANDOFF_PRIVACY_ZH", "https://example.invalid/zh/privacy")
@@ -92,10 +96,10 @@ type fixture struct {
 
 func setup(t *testing.T, kind string) fixture {
 	t.Helper()
-	return setupChoice(t, kind, "", "")
+	return setupChoice(t, kind, "", "", nil)
 }
 
-func setupChoice(t *testing.T, kind, version, lang string) fixture {
+func setupChoice(t *testing.T, kind, version, lang string, accepted *bool) fixture {
 	t.Helper()
 	database, err := db.Open("sqlite://:memory:")
 	check(t, err)
@@ -109,7 +113,7 @@ func setupChoice(t *testing.T, kind, version, lang string) fixture {
 	start := time.Date(2030, 4, 4, 10, 0, 0, 0, time.FixedZone("CEST", 7200))
 	b, err := booking.New(database).Create(t.Context(), booking.CreateParams{
 		EventTypeID: et, HostIDs: []string{host}, StartAt: start, EndAt: start.Add(30 * time.Minute),
-		LocationType: "google_meet", HandoffKind: kind, ConsentVersion: version, ConsentLang: lang,
+		LocationType: "google_meet", HandoffKind: kind, ConsentVersion: version, ConsentLang: lang, ConsentAccepted: accepted,
 		Organizer: booking.Attendee{Name: "Private name", Email: "booker@example.invalid", Locale: "de"},
 	})
 	check(t, err)
@@ -264,7 +268,8 @@ func TestHandoffCancelBeforeMint(t *testing.T) {
 func TestHandoffUnverifiedChoice(t *testing.T) {
 	for _, change := range []string{"reschedule", "before first publish", "new version", "host contact", "cancel"} {
 		t.Run(change, func(t *testing.T) {
-			f := setupChoice(t, "intro", "example-v1", "zh")
+			yes := true
+			f := setupChoice(t, "intro", "example-v2", "zh", &yes)
 			f.setURL(t, "https://meet.google.com/abc-defg-hij")
 			now := f.start.Add(-time.Hour)
 			read := func() event {
@@ -279,7 +284,7 @@ func TestHandoffUnverifiedChoice(t *testing.T) {
 			if change != "before first publish" {
 				for range 2 {
 					e := read()
-					if e.Revision != 1 || e.Consent == nil || e.Consent.Verified || e.Consent.Email != "booker@example.invalid" || e.Consent.Lang != "zh" || e.Consent.Version != "example-v1" {
+					if e.Revision != 1 || e.Consent == nil || e.Consent.Verified || !e.Consent.Accepted || e.Consent.Email != "booker@example.invalid" || e.Consent.Lang != "zh" || e.Consent.Version != "example-v2" {
 						t.Fatalf("wrong choice %+v", e.Consent)
 					}
 					var created string
@@ -294,7 +299,7 @@ func TestHandoffUnverifiedChoice(t *testing.T) {
 				_, err := booking.New(f.db).Reschedule(t.Context(), f.id, f.start.Add(time.Hour), f.start.Add(90*time.Minute))
 				check(t, err)
 			case "new version":
-				f.cfg.Version = "example-v2"
+				f.cfg.Version = "revised-v2"
 			case "host contact":
 				_, err := f.db.Exec("UPDATE users SET email='other@example.invalid'")
 				check(t, err)
@@ -308,5 +313,67 @@ func TestHandoffUnverifiedChoice(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestHandoffDeclineSuppression(t *testing.T) {
+	for _, early := range []bool{false, true} {
+		no := false
+		f := setupChoice(t, "intro", "example-v2", "de", &no)
+		now := f.start.Add(-time.Hour)
+		// Fixed server timestamp makes the fixtures byte-for-byte testable.
+		_, err := f.db.Exec("UPDATE bookings SET created_at='2030-04-01T10:20:30Z'")
+		check(t, err)
+		f.setURL(t, "https://meet.google.com/abc-defg-hij")
+		if !early {
+			f.sync(t, now)
+			f.verify(t, "declined")
+		}
+		_, err = booking.New(f.db).Reschedule(t.Context(), f.id, f.start.Add(time.Hour), f.start.Add(90*time.Minute))
+		check(t, err)
+		for range 2 {
+			f.sync(t, now)
+			if !early {
+				f.verify(t, "declined-rescheduled")
+				continue
+			}
+			raw, err := os.ReadFile(f.path)
+			check(t, err)
+			var e event
+			check(t, json.Unmarshal(raw, &e))
+			if e.Consent == nil || e.Consent.Accepted || e.Consent.Verified || e.Revision != 1 {
+				t.Fatal("lost early decline")
+			}
+		}
+		// A different booker cannot inherit the first person's choice.
+		_, err = f.db.Exec("UPDATE booking_attendees SET email='replacement@example.invalid'")
+		check(t, err)
+		f.sync(t, now)
+		raw, err := os.ReadFile(f.path)
+		check(t, err)
+		if bytes.Contains(raw, []byte("booking_consent")) {
+			t.Fatal("decline moved to another booker")
+		}
+	}
+}
+
+func TestHandoffChoiceFixture(t *testing.T) {
+	yes := true
+	f := setupChoice(t, "intro", "example-v2", "de", &yes)
+	_, err := f.db.Exec("UPDATE bookings SET created_at='2030-04-01T10:20:30Z'")
+	check(t, err)
+	f.setURL(t, "https://meet.google.com/abc-defg-hij")
+	f.sync(t, f.start)
+	f.verify(t, "choice")
+}
+
+func TestHandoffLegacyNeverAnAnswer(t *testing.T) {
+	for _, version := range []string{"", "example-v1", "example-v2"} {
+		cfg := Config{Version: version}
+		for _, raw := range []string{`{}`, `{"accepted":true,"notice_version":"example-v1","lang":"en"}`, `{"accepted":false,"notice_version":"example-v2","lang":"fr"}`, `{"accepted":true,"lang":"de"}`, `{"accepted":"false","notice_version":"example-v2","lang":"de"}`} {
+			if _, _, answer := cfg.Choice(json.RawMessage(raw)); answer != nil {
+				t.Fatal("accepted invalid or legacy input")
+			}
+		}
 	}
 }

@@ -76,7 +76,8 @@ type Answer struct {
 
 // CreateParams is the input to Service.Create.
 type CreateParams struct {
-	ConsentVersion, ConsentLang string // validated personal choice for the initial revision only
+	ConsentVersion, ConsentLang string
+	ConsentAccepted             *bool  // nil means absent, false means explicitly declined
 	HandoffKind                 string // set only by server configuration, never by the booker
 	EventTypeID                 string
 	// HostIDs are the candidate hosts. For RoutingMode "round_robin" Create picks

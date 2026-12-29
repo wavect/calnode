@@ -946,23 +946,25 @@ func (h *Handler) CreateBooking(w http.ResponseWriter, r *http.Request) {
 	}
 	kind := h.handoffKind(et)
 	var version, lang string
+	var accepted *bool
 	if kind != "" {
-		version, lang = h.handoff.Choice(req.BookingConsent)
+		version, lang, accepted = h.handoff.Choice(req.BookingConsent)
 	}
 	b, err := h.bookingSvc.Create(r.Context(), booking.CreateParams{
-		HandoffKind:    kind,
-		ConsentVersion: version,
-		ConsentLang:    lang,
-		EventTypeID:    et.ID,
-		HostIDs:        candidates,
-		RoutingMode:    et.RoutingMode,
-		RRStrategy:     et.RRStrategy,
-		RequiredHosts:  required,
-		OptionalHosts:  optional,
-		StartAt:        startAt.UTC(),
-		EndAt:          endAt,
-		LocationValue:  locValue,
-		LocationType:   et.LocationType,
+		HandoffKind:     kind,
+		ConsentAccepted: accepted,
+		ConsentVersion:  version,
+		ConsentLang:     lang,
+		EventTypeID:     et.ID,
+		HostIDs:         candidates,
+		RoutingMode:     et.RoutingMode,
+		RRStrategy:      et.RRStrategy,
+		RequiredHosts:   required,
+		OptionalHosts:   optional,
+		StartAt:         startAt.UTC(),
+		EndAt:           endAt,
+		LocationValue:   locValue,
+		LocationType:    et.LocationType,
 		Organizer: booking.Attendee{
 			Name:         req.Name,
 			Email:        req.Email,

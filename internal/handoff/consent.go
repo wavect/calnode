@@ -5,41 +5,52 @@ import (
 	"encoding/json"
 )
 
-// Offer is presented only for an explicitly configured local processing flow.
+// Offer is available only for operators who can honor the local processing
+// and protected summary delivery described here.
 type Offer struct {
 	Version      string `json:"notice_version"`
 	Lang         string `json:"lang"`
 	Label        string `json:"label"`
+	YesLabel     string `json:"yes_label"`
+	NoLabel      string `json:"no_label"`
 	Details      string `json:"details"`
 	PrivacyURL   string `json:"privacy_url"`
 	PrivacyLabel string `json:"privacy_label"`
 }
 
 func (c Config) Offer(lang string) *Offer {
-	if c.Version == "" {
+	if !noticeVersion.MatchString(c.Version) {
 		return nil
 	}
 	o := &Offer{Version: c.Version, Lang: lang}
 	switch lang {
 	case "de":
-		o.Label = "Ja, ich möchte, dass " + c.Operator + " unser Gespräch aufzeichnet und protokolliert. So können wir beim nächsten Termin direkt an unsere Entscheidungen anknüpfen."
-		o.Details = "Freiwillig, nur für dich und jederzeit widerrufbar. Gleicher Termin auch ohne Aufnahme. Erst wenn alle Anwesenden zustimmen, erfassen wir Ton, Video und geteilte Bildschirme. Aufnahme, Speicherung, Transkription und mögliche KI-Notizen erfolgen auf unseren eigenen Systemen, ohne zusätzlichen externen Aufnahme- oder KI-Dienst. Die Videoplattform verarbeitet den Anruf weiterhin."
-		o.PrivacyLabel = "Zwecke, Fristen, Zugriff und Widerruf"
+		o.Label = "Möchtest du nach dem Termin eine kostenlose Gesprächszusammenfassung?"
+		o.YesLabel = "Ja, Gespräch aufzeichnen und mir die Zusammenfassung bereitstellen"
+		o.NoLabel = "Nein, ohne Aufnahme buchen"
+		o.Details = "So hast du Entscheidungen und nächste Schritte, ohne mitschreiben zu müssen. Die Aufnahme ist freiwillig und jederzeit widerrufbar. Der Termin bleibt gleich. Erst wenn alle Anwesenden zustimmen, zeichnet " + c.Operator + " Ton, Video und geteilte Bildschirme auf. Aufnahme, Speicherung, Transkription und KI-Zusammenfassung erfolgen auf eigenen Systemen in Österreich. Die Videoplattform verarbeitet den Anruf weiterhin. Nur nach erfolgreicher Aufnahme und Prüfung stellen wir dir die Zusammenfassung über einen geschützten persönlichen Zugang auf Zeit bereit."
+		o.PrivacyLabel = "Zweck, Fristen, Zugriff und Widerruf"
 		o.PrivacyURL = c.PrivacyDE
 	case "es":
-		o.Label = "Sí, quiero que " + c.Operator + " grabe y documente nuestra conversación. Así podremos retomar nuestras decisiones en la próxima reunión."
-		o.Details = "Es voluntario, solo decides por ti y puedes retirar tu consentimiento en cualquier momento. La cita es la misma sin grabación. Solo captamos audio, vídeo y pantallas compartidas cuando todos los presentes aceptan. La grabación, el almacenamiento, la transcripción y las posibles notas con IA se realizan en nuestros propios sistemas, sin proveedores adicionales de grabación o IA. La plataforma de videollamadas sigue tratando la llamada."
+		o.Label = "¿Quieres recibir un resumen gratuito después de la reunión?"
+		o.YesLabel = "Sí, grabar la reunión y facilitarme el resumen"
+		o.NoLabel = "No, reservar sin grabación"
+		o.Details = "Tendrás las decisiones y los próximos pasos sin tomar notas. La grabación es voluntaria y puedes retirar tu consentimiento en cualquier momento. La cita es la misma. Solo si todos los presentes aceptan, " + c.Operator + " graba audio, vídeo y pantallas compartidas. La grabación, el almacenamiento, la transcripción y el resumen con IA se realizan en sistemas propios en Austria. La plataforma de videollamadas sigue tratando la llamada. Solo si la grabación se completa y revisamos el resumen, te daremos acceso personal, protegido y temporal."
 		o.PrivacyLabel = "Fines, plazos, acceso y retirada"
 		o.PrivacyURL = c.PrivacyES
 	case "zh":
-		o.Label = "我同意 " + c.Operator + " 录制本次会议并整理纪要，以便下次会议直接接着已作出的决定继续讨论。"
-		o.Details = "此项自愿，仅代表你本人。不录制也可照常参会，你可随时撤回同意。只有在所有在场人员都同意后才开始录制。我们在自己的系统上录制和保存音频、视频和共享屏幕内容，进行转写，也可能使用本地 AI 生成纪要。我们不另用外部录制或 AI 服务。视频会议平台仍会处理通话内容。"
-		o.PrivacyLabel = "用途、保存期限、访问权限和撤回同意"
+		o.Label = "你希望在会后免费获得会议摘要吗？"
+		o.YesLabel = "是，录制会议并向我提供摘要"
+		o.NoLabel = "否，预约但不录制"
+		o.Details = "无需自己记笔记，即可回顾决定和后续步骤。录制完全自愿，你可随时撤回同意，预约不受影响。只有在所有在场人员同意后，" + c.Operator + " 才会录制音频、视频和共享屏幕。录制、存储、转写和 AI 摘要均在奥地利的自有系统上完成。会议平台仍会处理通话内容。仅当录制成功且摘要经过人工审核后，我们才会提供受保护、限时有效的个人访问权限。"
+		o.PrivacyLabel = "用途、期限、访问权限和撤回同意"
 		o.PrivacyURL = c.PrivacyZH
 	case "en":
-		o.Label = "Yes, I’d like " + c.Operator + " to record and document our call so we can pick up from our decisions next time."
-		o.Details = "Optional and personal. You can withdraw at any time or have the same call without recording. We capture audio, video and shared screens only after everyone present agrees. Recording, storage, transcription and optional AI notes use our own systems without an additional external recording or AI provider. The meeting platform still processes the call."
-		o.PrivacyLabel = "Purposes, retention, access and withdrawal"
+		o.Label = "Would you like a free summary after the meeting?"
+		o.YesLabel = "Yes, record the call and share the summary with me"
+		o.NoLabel = "No, book without recording"
+		o.Details = "Keep track of decisions and next steps without taking notes. Recording is voluntary. You can withdraw at any time and get the same appointment either way. " + c.Operator + " records audio, video and shared screens only after everyone present agrees. Recording, storage, transcription and AI summaries use our own systems in Austria. The meeting platform still processes the call. Only after a successful recording and human review will we provide protected, time-limited personal access to the summary."
+		o.PrivacyLabel = "Purposes, timing, access and withdrawal"
 		o.PrivacyURL = c.PrivacyEN
 	default:
 		return nil
@@ -47,23 +58,23 @@ func (c Config) Offer(lang string) *Offer {
 	return o
 }
 
-// Choice is never an identity assertion. Bad or stale optional input must not
-// block an appointment or give permission. Never accept proof fields from HTTP.
-func (c Config) Choice(raw json.RawMessage) (version, lang string) {
-	if len(raw) == 0 || c.Version == "" {
-		return "", ""
+// Choice distinguishes a deliberate no from a missing response. Unsupported
+// input leaves ordinary booking available. Never accept proof fields from HTTP.
+func (c Config) Choice(raw json.RawMessage) (version, lang string, accepted *bool) {
+	if len(raw) == 0 || !noticeVersion.MatchString(c.Version) {
+		return "", "", nil
 	}
 	var choice struct {
-		Accepted bool   `json:"accepted"`
+		Accepted *bool  `json:"accepted"`
 		Version  string `json:"notice_version"`
 		Lang     string `json:"lang"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&choice) != nil || !choice.Accepted || choice.Version != c.Version || c.Offer(choice.Lang) == nil {
-		return "", ""
+	if dec.Decode(&choice) != nil || choice.Accepted == nil || choice.Version != c.Version || c.Offer(choice.Lang) == nil {
+		return "", "", nil
 	}
-	return choice.Version, choice.Lang
+	return choice.Version, choice.Lang, choice.Accepted
 }
 
 type bookingConsent struct {
@@ -72,4 +83,5 @@ type bookingConsent struct {
 	Version  string `json:"notice_version"`
 	Lang     string `json:"lang"`
 	Verified bool   `json:"verified"` // Calnode's public booker address is self-asserted.
+	Accepted bool   `json:"accepted"`
 }

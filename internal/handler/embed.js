@@ -79,6 +79,18 @@
   var SVG_SPARK = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 4.8L18.7 9.7l-4.8 1.9L12 16.4l-1.9-4.8L5.3 9.7l4.8-1.9L12 3z"/></svg>';
   var SVG_CHEV2 = '<svg class="asst-link-arrow" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="13 17 18 12 13 7"/><polyline points="6 17 11 12 6 7"/></svg>';
 
+  // An old, incomplete or malformed offer must leave legacy booking usable.
+  function validOffer(o) {
+    if (!o || !['en', 'de', 'es', 'zh'].includes(o.lang) ||
+        !['notice_version', 'label', 'details', 'yes_label', 'no_label', 'privacy_url', 'privacy_label'].every(function (key) {
+          return typeof o[key] === 'string' && o[key].trim();
+        }) || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,60}-v2$/.test(o.notice_version)) return false;
+    try {
+      var u = new URL(o.privacy_url);
+      return u.protocol === 'https:' && !u.username && !u.password && !u.search;
+    } catch (_) { return false; }
+  }
+
   function el(tag, attrs, kids) {
     var n = document.createElement(tag);
     if (attrs) for (var k in attrs) {
@@ -624,19 +636,22 @@
       });
       var offer = this.info.booking_consent;
       var choice;
-      if (offer && this.info.location_type === 'google_meet' && this.info.price_cents === 0) {
-        choice = el('input', { id: 'recording-choice', type: 'checkbox', autocomplete: 'off', 'aria-describedby': 'recording-details' });
-        var field = el('div', { class: 'field booking-choice', lang: offer.lang }, [
-          el('div', { class: 'field-checkbox' }, [choice, el('label', { for: 'recording-choice', text: offer.label })]),
+      if (this.info.location_type === 'google_meet' && this.info.price_cents === 0 && validOffer(offer)) {
+        var option = function (value, label) {
+          var radio = el('input', { type: 'radio', name: 'recording-choice', value: value, required: 'required', autocomplete: 'off' });
+          return el('label', {}, [radio, document.createTextNode(label)]);
+        };
+        choice = el('fieldset', { class: 'booking-choice', lang: offer.lang, 'aria-describedby': 'recording-details' }, [
+          el('legend', { text: offer.label }),
           el('p', { id: 'recording-details', text: offer.details + ' ' }, [
             el('a', { href: offer.privacy_url, text: offer.privacy_label, target: '_blank', rel: 'noopener noreferrer' }),
           ]),
+          el('div', { class: 'booking-options' }, [option('yes', offer.yes_label), option('no', offer.no_label)]),
         ]);
-        form.appendChild(field);
+        form.appendChild(choice);
         var refreshChoice = function () {
-          choice.checked = false;
-          choice.disabled = !!phone.value.trim();
-          field.hidden = choice.disabled;
+          choice.querySelectorAll('input').forEach(function (radio) { radio.checked = false; });
+          choice.hidden = choice.disabled = !!phone.value.trim();
         };
         phone.addEventListener('input', refreshChoice);
         email.addEventListener('input', refreshChoice);
@@ -648,6 +663,16 @@
       form.addEventListener('submit', function (e) {
         e.preventDefault();
         errBox.textContent = '';
+        var decision;
+        if (choice && !phone.value.trim()) {
+          if (choice.disabled) refreshChoice();
+          var selected = choice.querySelector('input:checked');
+          if (!selected) {
+            choice.querySelector('input').reportValidity();
+            return;
+          }
+          decision = { accepted: selected.value === 'yes', notice_version: offer.notice_version, lang: offer.lang };
+        }
         cta.disabled = true; cta.textContent = t(self.i18n, 'confirming');
         var answers = [];
         qInputs.forEach(function (x) {
@@ -663,9 +688,7 @@
         fetch(BASE + '/v1/bookings', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ event_type_slug: self.slug, start_at: slot.start, name: name.value.trim(), email: email.value.trim().toLowerCase(), phone: phone.value.trim(), timezone: TZ, language: self.locale, hp_extra: hp.value, answers: answers,
-            booking_consent: choice && choice.checked && !choice.disabled && !phone.value.trim()
-              ? { accepted: true, notice_version: offer.notice_version, lang: offer.lang }
-              : undefined,
+            booking_consent: decision,
           }),
         }).then(function (r) {
           return r.json().then(function (data) { return { ok: r.ok, status: r.status, data: data }; });

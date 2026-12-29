@@ -11,7 +11,7 @@ import (
 	"unicode"
 )
 
-var noticeVersion = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
+var noticeVersion = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,60}-v2$`)
 
 var uuid = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$`)
 
@@ -34,13 +34,14 @@ func Load() (Config, error) {
 		return Config{}, errors.New("BOOKING_HANDOFF_TOOL requires a plain-text name")
 	}
 	links := []string{c.PrivacyEN, c.PrivacyDE}
-	if os.Getenv("BOOKING_HANDOFF_LOCAL_CONSENT") == "true" {
+	// An old or missing disclosure disables the offer, never the booking service.
+	if os.Getenv("BOOKING_HANDOFF_LOCAL_CONSENT") == "true" && noticeVersion.MatchString(os.Getenv("BOOKING_HANDOFF_CONSENT_VERSION")) {
 		c.Operator = strings.TrimSpace(os.Getenv("BOOKING_HANDOFF_OPERATOR"))
 		c.Version = os.Getenv("BOOKING_HANDOFF_CONSENT_VERSION")
 		c.PrivacyES = os.Getenv("BOOKING_HANDOFF_PRIVACY_ES")
 		c.PrivacyZH = os.Getenv("BOOKING_HANDOFF_PRIVACY_ZH")
-		if c.Operator == "" || len(c.Operator) > 100 || strings.ContainsAny(c.Operator, "<>") || strings.IndexFunc(c.Operator, unicode.IsControl) >= 0 || !noticeVersion.MatchString(c.Version) {
-			return Config{}, errors.New("local consent requires a plain-text operator and version identifier")
+		if c.Operator == "" || len(c.Operator) > 100 || strings.ContainsAny(c.Operator, "<>") || strings.IndexFunc(c.Operator, unicode.IsControl) >= 0 {
+			return Config{}, errors.New("local consent requires a plain-text operator")
 		}
 		links = append(links, c.PrivacyES, c.PrivacyZH)
 	}

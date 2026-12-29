@@ -1,6 +1,6 @@
 # Optional booking handoff
 
-Calnode can publish one private JSON snapshot per booking for a separate meeting assistant. The default is off. A second, independent switch enables an optional individual choice for operators who process recordings on their own systems. There is no network sender, recording, additional email or change to the built-in transcription settings. This feature never grants permission to record.
+Calnode can publish one private JSON snapshot per booking for a separate meeting assistant. The default is off. A second, independent switch enables a yes/no question for operators who process recordings on their own systems in Austria. There is no network sender, recording, additional email or change to the built-in transcription settings. This feature never grants permission to record.
 
 ## Setup
 
@@ -17,33 +17,37 @@ BOOKING_HANDOFF_PRIVACY_EN=https://example.invalid/privacy/#meeting-recording
 BOOKING_HANDOFF_PRIVACY_DE=https://example.invalid/de/privacy/#meeting-recording
 ```
 
-The HTTP server rejects invalid enabled settings and demo mode. Check event IDs against the intended account. Only new free Google Meet bookings of the selected IDs qualify. Paid events, telephone substitutions, other providers and bookings made before activation are excluded. There is no history scan. Removing an ID or changing its kind while enabled retires its outstanding snapshots on the next pass. Retiring a snapshot does not cancel the underlying appointment.
+The HTTP server rejects unsafe outbox settings and demo mode. A missing or invalid disclosure version disables the question and leaves ordinary booking available. Check event IDs against the intended account. Only new free Google Meet bookings of the selected IDs qualify. Paid events, telephone substitutions, other providers and bookings made before activation are excluded. There is no history scan. Removing an ID or changing its kind while enabled retires its outstanding snapshots on the next pass. Retiring a snapshot does not cancel the underlying appointment.
 
 The hosted booking form and confirmation show a video-call notice. Enrolled bookings include the notice in attendee confirmation and reschedule emails, calendar links, iCalendar attachments and provider event descriptions. Existing mail and invite preferences still apply. The German locale uses the German notice and URL. Other locales use English for this notice. Headless clients and third-party embeds should provide equivalent pre-booking information. Avoid adding another consent prompt or relying on a booking question.
 
-## Optional local processing disclosure
+## Active choice for a free meeting summary
 
-Keep this second switch off unless the exact published wording, including processing on the operator's own systems without an additional external recording or AI provider, is accurate and approved. Archive the approved wording and configuration by version. Change the version whenever the text, operator, scope or terms change. Configure all four HTTPS privacy links, including the two above.
+Keep this second switch off until the exact wording is approved and the promised services are ready. Recording, storage, transcription and AI summaries must run on the operator's own systems in Austria without an additional external recording or AI provider. The meeting platform still processes the call. Offer the free summary only after successful capture and human review, through protected, expiring personal access. Include the expiry in the access invitation. No recording means no recording-based summary.
+
+Archive the approved wording and configuration by version. Use a unique operator identifier ending in `-v2` and rotate its prefix when the text, scope, operator or terms change. Configure all four public HTTPS policy URLs, including the two above.
 
 ```dotenv
 BOOKING_HANDOFF_LOCAL_CONSENT=false
 BOOKING_HANDOFF_OPERATOR=Example
-BOOKING_HANDOFF_CONSENT_VERSION=example-v1
+BOOKING_HANDOFF_CONSENT_VERSION=example-v2
 BOOKING_HANDOFF_PRIVACY_ES=https://example.invalid/es/privacy/#meeting-recording
 BOOKING_HANDOFF_PRIVACY_ZH=https://example.invalid/zh/privacy/#meeting-recording
 ```
 
-The hosted booking page and inline and popup widgets show one initially unchecked, optional checkbox. Changing email or selecting a telephone appointment clears it. An unchecked choice never authorizes capture. The choice is personal and specific to the described tool. It cannot cover another attendee, a different recording provider or marketing.
+The hosted form, inline widget and popup require an explicit answer when a valid offer is present. Neither radio is preselected. Both answers book the same appointment. Email and slot changes reset the choice. A phone selection clears and hides it. Recording is voluntary, revocable and specific to the individual and provider. Never use these answers for marketing or analytics.
 
-Headless clients should request `GET /v1/event-types/{slug}/public?lang=de` with the desired language. For eligible event types the optional `booking_consent` object contains `notice_version`, `lang`, `label`, `details`, `privacy_url` and `privacy_label`. Supported choice languages are en, de, es and zh. Explicit zh selects the Chinese disclosure even when the surrounding calendar uses its normal fallback. Require a valid offer, `location_type: "google_meet"`, a zero price and no phone substitution. Render the complete offer as text and a trusted link before submission. Never show it on fallback forms or infer its availability from the event type.
+Headless clients request `GET /v1/event-types/{slug}/public?lang=de` with the desired language. Check the returned `booking_consent` against the approved version, language and exact public policy URL. Require `location_type: "google_meet"`, `price_cents: 0` and no phone substitution. Never show the question for a fallback, a missing or incomplete offer, or a previous checkbox version.
 
-Only after an explicit check, include this additional field in the ordinary `POST /v1/bookings` body, using the exact returned version and language. Omit it otherwise. Reuse the same body and idempotency key on retry.
+The offer contains `notice_version`, `lang`, the question in `label`, `yes_label`, `no_label`, `details`, `privacy_url` and `privacy_label`. Render all strings as text and the trusted URL as a link before submission. Explicit zh selects the Chinese disclosure even when the surrounding calendar falls back to another language. The other choice languages are en, de and es.
+
+For an explicit answer, include this field in the ordinary `POST /v1/bookings` body. Use the exact version and language returned. Set `accepted` to the JSON boolean `true` for yes or `false` for no. Reuse the same body and idempotency key on retry.
 
 ```json
-{"booking_consent":{"accepted":true,"notice_version":"example-v1","lang":"de"}}
+{"booking_consent":{"accepted":false,"notice_version":"example-v2","lang":"de"}}
 ```
 
-Unknown proof fields, unsupported languages, stale versions and disabled offers do not produce a choice. Booking remains available. The response and intake answers never include it. A qualifying choice is bound to the booking and revision 1 in the booking transaction, using the existing creation timestamp and organizer address. A changed schedule, cancellation, reassignment, changed published snapshot or superseded version invalidates it. The initial provisioning of a missing Meet link is expected.
+Legacy API callers may omit the field. Omission, null, unsupported languages, stale versions, extra proof fields and ineligible requests leave the answer absent. They do not block an appointment. The response and intake answers never include it. A qualifying answer is bound to the initial booking revision, existing server creation timestamp and organizer address in the booking transaction. The database migration discards old checkbox decisions rather than translating them into v2 answers.
 
 ## Reader contract
 
@@ -55,10 +59,19 @@ Each file is named `<id>.json` and contains one UTF-8 JSON object with a trailin
 - `revision` is a positive integer increasing per ID as published state changes. Intermediate changes can coalesce. A retry or restart reproduces the same revision for the same state. Accept gaps and ignore older or identical revisions. Reject conflicting data at the same revision.
 - `start` and `end` are UTC RFC 3339 strings ending in Z, optionally with fractional seconds. `url` is the attendee join URL. `kind` is `intro` or `technical`.
 - `attendees` includes the booking organizer followed by all assigned hosts, deduplicated by email without regard to case. Entries contain only `email` and `lang`. German bookers use `de`, otherwise `en`. Hosts default to `en` because Calnode has no host language preference.
-- Optional `booking_consent` appears only for an affirmative choice on the original revision. It contains the organizer's `email`, server UTC `at`, `notice_version`, disclosure `lang` and `verified: false`. Public booking cannot establish email ownership. The authenticated consumer must verify the matching address separately, check the exact event, revision and approved version, and obtain individual confirmation before relying on it. Do not send duplicate requests or repeatedly prompt anyone who declines. A missing choice never counts as agreement.
-- A cancellation contains only `id`, `revision` and `cancelled: true`. Honor it even if the earlier snapshot was never received. Discard superseded plans and consent when the revision changes.
+- An explicit v2 answer adds `booking_consent` with the organizer's `email`, server UTC `at`, `notice_version`, disclosure `lang`, `verified: false` and boolean `accepted`. Public booking cannot establish email ownership. Verify the matching address separately and check the event, revision and approved version before relying on any confirmation.
+- A yes is valid only for the initial revision. A reschedule, reassignment, changed published snapshot, cancellation or superseded disclosure invalidates it. The initial provisioning of a missing Meet link is expected. A no suppresses further requests and carries forward with its original timestamp when the same booker reschedules. Neither answer transfers to a replacement address.
+- A cancellation contains only `id`, `revision` and `cancelled: true`. Honor it even if the earlier snapshot was never received. Discard superseded plans and any positive consent when the revision changes.
 
-Synthetic examples cover [creation](../internal/handoff/testdata/booked.json), [an alternative with a personal choice](../internal/handoff/testdata/choice.json), [rescheduling](../internal/handoff/testdata/rescheduled.json) and [cancellation](../internal/handoff/testdata/cancelled.json). Use isolated test mode with no mail or conferencing access.
+### Consumer responsibilities
+
+Calnode sends no reminder or summary for this handoff. The authenticated consumer may send at most one neutral, nonmarketing reminder per eligible participant and booking, normally 24 hours before the start, if personal confirmation is outstanding. Examples include an unverified yes needing confirmation or an eligible added invitee. Deduplicate across retries and reschedules and recheck current state immediately before sending. Never ask again after a no, withdrawal, completed confirmation or cancellation. Never solicit a legacy booker with a missing, invalid or old choice. An absent choice is neither an agreement nor an explicit refusal. Require individual agreement from everyone present and stop if anyone withdraws or an unverified participant joins.
+
+Choose only one synthetic sequence per isolated test. Each uses the same ID. Disable mail, joining and recording.
+
+- [Unanswered](../internal/handoff/testdata/booked.json) or [unverified yes](../internal/handoff/testdata/choice.json), then [reschedule without inherited yes](../internal/handoff/testdata/rescheduled.json).
+- [No](../internal/handoff/testdata/declined.json), then [reschedule retaining no](../internal/handoff/testdata/declined-rescheduled.json).
+- Finish either sequence with [cancellation](../internal/handoff/testdata/cancelled.json).
 
 ## Pull and expiry
 
