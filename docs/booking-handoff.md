@@ -1,6 +1,6 @@
 # Optional booking handoff
 
-Calnode can publish one private JSON snapshot per booking for a separate meeting assistant. The default is off. A second, independent switch enables a yes/no question for operators who process recordings on their own systems in Austria. There is no network sender, recording, additional email or change to the built-in transcription settings. This feature never grants permission to record.
+Calnode can publish one private JSON snapshot per booking for a separate meeting assistant. The default is off. A second, independent switch enables an optional recording choice for operators who process recordings on their own systems in Austria. There is no network sender, recording, additional email or change to the built-in transcription settings. This feature never grants permission to record.
 
 ## Setup
 
@@ -20,6 +20,14 @@ BOOKING_HANDOFF_PRIVACY_DE=https://example.invalid/de/privacy/#meeting-recording
 The HTTP server rejects unsafe outbox settings and demo mode. A missing or invalid disclosure version disables the question and leaves ordinary booking available. Check event IDs against the intended account. Only new free Google Meet bookings of the selected IDs qualify. Paid events, telephone substitutions, other providers and bookings made before activation are excluded. There is no history scan. Removing an ID or changing its kind while enabled retires its outstanding snapshots on the next pass. Retiring a snapshot does not cancel the underlying appointment.
 
 The hosted booking form and confirmation show a video-call notice. Enrolled bookings include the notice in attendee confirmation and reschedule emails, calendar links, iCalendar attachments and provider event descriptions. Existing mail and invite preferences still apply. German and English use their corresponding notices. Spanish and Chinese use localized notices when their policy links are configured, with English as fallback. Headless clients and third-party embeds should provide equivalent pre-booking information. Avoid adding another consent prompt or relying on a booking question.
+
+## Optional recording choice (v4 draft)
+
+This is a distinct, disabled policy for a single booking. Use a new version such as `example-v4` with the same configuration below, a matching consumer and an approved, localized notice. Never upgrade v2 or v3 approvals. Switching policies retires previous active handoffs. Do not mix versions on a rollout or roll back to stale snapshots.
+
+The hosted page, inline and popup widgets render just one initially unchecked, optional checkbox labelled with `label` immediately before submit, plus a separate link using `privacy_label` and `privacy_url`. Keep the remaining signed fields intact as metadata. Do not render the radio options or a second step. A displayed checked box sends `accepted:true`, an untouched or manually unticked box sends explicit `accepted:null`. An explicit false from a compatible client remains false. Missing, disabled, stale, unsupported or hidden offers must be omitted. The same proof, eligibility, retry and single follow-up rules below apply. The linked page must describe the entire scope, later guests, objection, withdrawal, the one possible follow-up and limits on sharing.
+
+A positive decision enables only this meeting, including moves, devices and later arrivals. It does not show that anyone else consented. Before activation, document a separate lawful basis for anyone else recorded, provide advance notice to each participant including later arrivals, and ensure objections can stop recording immediately. Keep disabled where those safeguards or reliable provider evidence are unavailable. A reliably detected new human without a mapped identity alone does not interrupt this profile or require a further question. Refusal, objection, withdrawal, cancellation, lost room or ambiguous safety evidence always stop it. Require two distinct people to start, excluding bots. Allow at most five continuous minutes with one person after start. End immediately on an empty room or meeting end. No approval on rejoining. Only manually reviewed summary text may be released after separate recipient verification, at most seven days from release or until earlier withdrawal or expiry. Attendance grants no access. Never share recordings or transcripts.
 
 ## Optional choice for one booking (v3)
 
@@ -52,13 +60,13 @@ Omit the whole object for hidden, legacy, fallback and phone flows. Missing, inv
 
 The schedule contains a stable booking ID, increasing revision, UTC times, kind, current canonical Meet URL, then booker and host in `attendees`. `booking_consent` has the original server UTC `at`, `email`, `lang`, `notice_version`, `verified: false`, and explicit `accepted` as shown above. A move of the same booking preserves that evidence and advances the revision. Replace the old slot and room. Missing people, ambiguous roles, changed identities, changed event type or notice, or cancellation produce a minimal terminal record with only `id`, higher `revision` and `cancelled: true`. Never grant permission to a different person or a new appointment.
 
-The consumer alone owns any follow-up. Persist the one-attempt limit by stable booking and booker, including across restart, retry and moves. Move only unsent work. Prefer four hours before, with a three-hour fallback. Respect short-notice cutoffs, prior yes, any later answer, objection, withdrawal and cancellation. Do not retry an uncertain delivery. A link preview or GET must never change a choice. Verify current identity and all actual participants independently before any capture. Stop on withdrawal, cancellation, stale state or an unverified arrival. Keep this workflow independent of the two ordinary appointment emails. Never ask again after a yes.
+The consumer alone owns any follow-up. Persist the one-attempt limit by stable booking and booker, including across restart, retry and moves. Move only unsent work. Prefer four hours before, with a three-hour fallback. Respect short-notice cutoffs, prior yes, any later answer, objection, withdrawal and cancellation. Do not retry an uncertain delivery. A link preview or GET must never change a choice. For v3, verify current identity and all actual participants independently before any capture. Under that policy stop on withdrawal, cancellation, stale state or an unverified arrival. Keep this workflow independent of the two ordinary appointment emails. Never ask again after a yes.
 
 Enable v3 only with a consumer that starts capture with two or more identified and consenting people. Bots do not count. After start, one authorized person can remain alone for at most five continuous minutes. End immediately on an empty room or meeting end. A verified return before timeout does not require a second consent. Never apply this interval to an identity or consent failure. Any release requires separate verification of the intended recipient and manual review of the summary text. Release only this text, for at most seven days from release or until earlier withdrawal or expiry. No raw media or transcript access is granted.
 
 ### Optional private schedule transport
 
-A separate TLS 1.3 listener is disabled unless explicitly configured together with v3. It is never registered on the public web server. Use dedicated private addresses, a trusted network restricted to the single reader, and two dedicated certificate authorities. Leave the address unset until deployment. Never publish this listener on all interfaces, forward it through a public proxy or give the reader a user API key.
+A separate TLS 1.3 listener is disabled unless explicitly configured together with v3 or v4. It is never registered on the public web server. Use dedicated private addresses, a trusted network restricted to the single reader, and two dedicated certificate authorities. Leave the address unset until deployment. Never publish this listener on all interfaces, forward it through a public proxy or give the reader a user API key.
 
 ```dotenv
 BOOKING_HANDOFF_LISTEN=
@@ -78,7 +86,7 @@ Before upgrade back up the database consistently. Migrations 77 and 78 never tur
 
 ## Legacy v2 choice for a free meeting summary
 
-The following required-choice behavior is for existing v2 deployments only. It does not apply to v3.
+The following required-choice behavior is for existing v2 deployments only. It does not apply to v3 or v4.
 
 Keep this second switch off until the exact wording is approved and the promised services are ready. Recording, storage, transcription and AI summaries must run on the operator's own systems in Austria without an additional external recording or AI provider. The meeting platform still processes the call. Offer the free summary only after successful capture and human review, through protected personal access for at most seven days. Include the expiry in the access invitation. No recording means no recording-based summary.
 

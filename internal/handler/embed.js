@@ -85,8 +85,8 @@
     if (!o || !['en', 'de', 'es', 'zh'].includes(o.lang) ||
         !['notice_version', 'label', 'details', 'yes_label', 'no_label', 'privacy_url', 'privacy_label'].every(function (key) {
           return typeof o[key] === 'string' && o[key].trim();
-        }) || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,60}-v[23]$/.test(o.notice_version)) return false;
-    if (o.notice_version.endsWith('-v3')) {
+        }) || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,60}-v[234]$/.test(o.notice_version)) return false;
+    if (!o.notice_version.endsWith('-v2')) {
       if (typeof o.presentation_token !== 'string' || !/^[A-Za-z0-9_-]{75}$/.test(o.presentation_token)) return false;
     } else if (o.presentation_token !== undefined) return false;
     try {
@@ -649,20 +649,27 @@
       var requestFor = bookingRequest(BASE, offer);
       var expectedLang = ['en','de','es','zh'].includes(this.bookingLanguage) ? this.bookingLanguage : 'en';
       if (this.info.location_type === 'google_meet' && this.info.price_cents === 0 && validOffer(offer) && offer.lang === expectedLang) {
-        var option = function (value, label) {
-          var radio = el('input', { type: 'radio', name: 'recording-choice', value: value, autocomplete: 'off' });
-          radio.required = !offer.presentation_token;
-          return el('label', {}, [radio, document.createTextNode(label)]);
-        };
-        choice = el('fieldset', { class: 'booking-choice', lang: offer.lang, 'aria-describedby': 'recording-details' }, [
-          el('legend', { text: offer.label }),
-          el('p', { id: 'recording-details', text: offer.details + ' ' }, [
+        if (offer.notice_version.endsWith('-v4')) {
+          choice = el('div', { class: 'recording-opt', lang: offer.lang }, [
+            el('label', {}, [el('input', {type:'checkbox', autocomplete:'off'}), el('span', {text:offer.label})]),
             el('a', { href: offer.privacy_url, text: offer.privacy_label, target: '_blank', rel: 'noopener noreferrer' }),
-          ]),
-          el('div', { class: 'booking-options' }, [option('yes', offer.yes_label), option('no', offer.no_label)]),
-        ]);
+          ]);
+        } else {
+          var option = function (value, label) {
+            var radio = el('input', { type: 'radio', name: 'recording-choice', value: value, autocomplete: 'off' });
+            radio.required = !offer.presentation_token;
+            return el('label', {}, [radio, document.createTextNode(label)]);
+          };
+          choice = el('fieldset', { class: 'booking-choice', lang: offer.lang, 'aria-describedby': 'recording-details' }, [
+            el('legend', { text: offer.label }),
+            el('p', { id: 'recording-details', text: offer.details + ' ' }, [
+              el('a', { href: offer.privacy_url, text: offer.privacy_label, target: '_blank', rel: 'noopener noreferrer' }),
+            ]),
+            el('div', { class: 'booking-options' }, [option('yes', offer.yes_label), option('no', offer.no_label)]),
+          ]);
+        }
         form.appendChild(choice);
-        choice.addEventListener('change', function () { choiceRevision++; });
+        choice.addEventListener('change', () => { choice.choiceCleared = false; choiceRevision++; });
         var refreshChoice = function () {
           choiceRevision++;
           resetChoice(choice);

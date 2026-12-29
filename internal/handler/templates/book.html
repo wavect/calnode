@@ -242,6 +242,12 @@ body {
         </div>
         {{end}}
         {{with .ConsentOffer}}
+        {{if .Checkbox}}
+        <div class="recording-opt" id="booking-choice" lang="{{.Lang}}">
+          <label><input type="checkbox" autocomplete="off"><span>{{.Label}}</span></label>
+          <a href="{{.PrivacyURL}}" target="_blank" rel="noopener noreferrer">{{.PrivacyLabel}}</a>
+        </div>
+        {{else}}
         <fieldset class="booking-choice" id="booking-choice" lang="{{.Lang}}" aria-describedby="recording-details" data-version="{{.Version}}" data-lang="{{.Lang}}">
           <legend>{{.Label}}</legend>
           <p id="recording-details">{{.Details}} <a href="{{.PrivacyURL}}" target="_blank" rel="noopener noreferrer">{{.PrivacyLabel}}</a></p>
@@ -250,6 +256,7 @@ body {
             <label><input type="radio" name="recording-choice" value="no" {{if not .PresentationToken}}required{{end}} autocomplete="off">{{.NoLabel}}</label>
           </div>
         </fieldset>
+        {{end}}
         {{else}}
         {{with .HandoffNotice}}<p class="hint notice-hint" data-meeting-notice>{{.Text}} <a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Label}}</a></p>{{end}}
         {{end}}
@@ -705,7 +712,7 @@ body {
   let requestFor = bookingRequest('', offer);
   const choice = $('booking-choice');
   let choiceRevision = 0;
-  choice?.addEventListener('change', () => choiceRevision++);
+  choice?.addEventListener('change', () => { choice.choiceCleared = false; choiceRevision++; });
   function refreshChoice() {
     choiceRevision++;
     document.querySelectorAll('[data-meeting-notice]').forEach(n => { n.hidden = !!$('f-phone')?.value.trim(); });

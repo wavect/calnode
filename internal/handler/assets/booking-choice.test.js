@@ -80,3 +80,79 @@ test('missing refresh keeps ordinary booking available with exact retries after 
     assert.equal(calls,1);
   }
 });
+
+test('meeting checkbox is opt-in only, with an independently visible link', async () => {
+  const o = {...offer, notice_version:'example-v4'};
+  const label = {...element, contains:()=>false};
+  const text = {...element, textContent:o.label};
+  const link = {...element, textContent:o.privacy_label, getAttribute:()=>o.privacy_url};
+  const box = {...element, type:'checkbox', checked:false, closest:()=>label};
+  const nodes = {label,'label span':text,a:link};
+  const form = {...element,querySelector:k=>nodes[k],querySelectorAll:()=>[box]};
+  const read = ()=>visibleChoice(form,o,'');
+  assert.equal(read().accepted,null);
+  box.checked=true;
+  assert.equal(read().accepted,true);
+  const request = bookingRequest('',o);
+  const payload = {event_type_slug:'demo',booking_consent:read()};
+  context.fetch=async()=>({ok:true,json:async()=>({booking_consent:o,price_cents:0,location_type:'google_meet'})});
+  const first=await request(payload,()=>true);
+  assert.equal(JSON.parse(first.body).booking_consent.accepted,true);
+  assert.equal(await request(payload,()=>true),first);
+  box.checked=false;
+  assert.equal(read().accepted,null);
+  box.checked=true;
+  resetChoice(form);
+  assert.equal(box.checked,false);
+  assert.equal(read(),undefined);
+  box.checked=true;
+  assert.equal(visibleChoice(form,o,'123'),undefined);
+  for (const [node,key,value] of [[box,'disabled',true],[box,'defaultChecked',true],[box,'indeterminate',true],
+    [link,'hidden',true],[label,'contains',()=>true],[text,'textContent','changed'],[link,'getAttribute',()=>'/other'],
+    [form,'querySelectorAll',()=>[box,box]],[o,'presentation_token','bad']]) {
+    const old=node[key]; node[key]=value;
+    assert.equal(read(),undefined,key);
+    node[key]=old;
+  }
+});
+
+test('inline and popup share a single optional meeting checkbox before submit', () => {
+  const script=fs.readFileSync(__dirname+'/../embed.js','utf8');
+  const select=(a,b)=>script.slice(script.indexOf(a),script.indexOf(b,script.indexOf(a)));
+  const node=(tag,attrs={},children=[])=>({
+    tag,...attrs,children,value:'',listeners:{},addEventListener(k,f){this.listeners[k]=f},
+    appendChild(n){this.children.push(n)},
+    querySelectorAll(k){return children.flatMap(n=>[...(n.tag===k?[n]:[]),...n.querySelectorAll(k)])},
+  });
+  const widget=vm.runInNewContext(source+'\n'+select('function validOffer(', 'function el(')+
+    '\n({'+select('formView(slot) {','confirmView(slot) {')+'})',
+    {el:node,URL,BASE:'',SVG_BACK:'',t:(_,k)=>k,shortDay:()=>'',timeLabel:()=>''});
+  widget.questions=[];
+  for(const lang of ['en','de','es','zh']) {
+    widget.bookingLanguage=lang;
+    const o={...offer,notice_version:'example-v4',lang};
+    const show=(extra={})=>{
+      widget.info={price_cents:0,location_type:'google_meet',booking_consent:o,...extra};
+      return widget.formView({}).querySelectorAll('form')[0];
+    };
+    const f=show(), block=f.children.at(-3);
+    assert.equal(f.children.at(-1).type,'submit');
+    assert.equal(block.class,'recording-opt');
+    assert.equal(block.children.length,2);
+    assert.equal(block.children[0].tag,'label');
+    assert.equal(block.children[1].href,o.privacy_url);
+    assert.equal(block.children[1].text,o.privacy_label);
+    const [box,label]=block.children[0].children;
+    assert.equal(label.text,o.label);
+    assert.equal(box.type,'checkbox');
+    assert.equal(box.checked,false);
+    assert.ok(!box.required && !box.name && !box.listeners.click);
+    box.checked=true;
+    f.querySelectorAll('input').find(n=>n.type==='email').listeners.input();
+    assert.equal(box.checked,false);
+    for(const override of [{price_cents:1},{location_type:'phone'},{booking_consent:null},
+      {booking_consent:{...o,presentation_token:'bad'}},{booking_consent:{...o,lang:'it'}}]){
+      assert.equal(show(override).querySelectorAll('input').filter(i=>i.type==='checkbox').length,0);
+    }
+  }
+});

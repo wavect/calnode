@@ -12,12 +12,18 @@ import (
 )
 
 func TestOptionalPresentation(t *testing.T) {
+	for _, version := range []string{"example-v3", "example-v4"} {
+		t.Run(version, func(t *testing.T) { checkOptionalPresentation(t, version) })
+	}
+}
+
+func checkOptionalPresentation(t *testing.T, version string) {
 	h, db, key, _ := setupWorkspaceWithDB(t)
 	slug, id := seedEventTypeHTTP(t, h, key)
 	if _, err := db.Exec("UPDATE event_types SET location_type='google_meet',allow_phone_call=1 WHERE id=?", id); err != nil {
 		t.Fatal(err)
 	}
-	cfg := handoff.Config{Version: "example-v3", Operator: "Example", ToolName: "Test", Events: map[string]string{id: "intro"}, PrivacyDE: "https://example.invalid/de/"}
+	cfg := handoff.Config{Version: version, Operator: "Example", ToolName: "Test", Events: map[string]string{id: "intro"}, PrivacyDE: "https://example.invalid/de/"}
 	h.SetHandoff(cfg)
 	get := func(page bool) string {
 		path := "/v1/event-types/" + slug + "/public?lang=de"
@@ -38,15 +44,33 @@ func TestOptionalPresentation(t *testing.T) {
 		return w.Body.String()
 	}
 	page := get(true)
-	for _, v := range []string{"yes", "no"} {
-		_, rest, ok := strings.Cut(page, `name="recording-choice" value="`+v+`"`)
-		attrs, _, _ := strings.Cut(rest, ">")
-		if !ok || strings.Contains(attrs, "checked") || strings.Contains(attrs, "required") {
-			t.Fatal("choice must be optional and empty")
+	if version == "example-v4" {
+		_, form, ok := strings.Cut(page, `<form id="booking-form"`)
+		form, _, _ = strings.Cut(form, "</form>")
+		_, control, found := strings.Cut(form, `id="booking-choice"`)
+		control, _, submit := strings.Cut(control, `type="submit"`)
+		offer := cfg.Offer("de")
+		if !ok || !found || !submit || strings.Count(control, `type="checkbox"`) != 1 ||
+			!strings.Contains(control, offer.Label) || !strings.Contains(control, `</label>`) ||
+			strings.Index(control, "</label>") > strings.Index(control, `<a href="https://example.invalid/de/"`) {
+			t.Fatal("missing standalone optional checkbox and independent privacy link")
 		}
-	}
-	if !strings.Contains(page, "Bei Nein oder ohne Auswahl") || !strings.Contains(page, "Verschiebung derselben Buchung") || !strings.Contains(page, "fünf Minuten") || !strings.Contains(page, "sieben Tage nach Freigabe") {
-		t.Fatal("missing disclosure")
+		for _, bad := range []string{offer.Details, "checked", "required", "radio", "<legend", "<fieldset", offer.YesLabel, offer.NoLabel} {
+			if strings.Contains(control, bad) {
+				t.Fatal("unexpected checkbox content", bad)
+			}
+		}
+	} else {
+		for _, v := range []string{"yes", "no"} {
+			_, rest, ok := strings.Cut(page, `name="recording-choice" value="`+v+`"`)
+			attrs, _, _ := strings.Cut(rest, ">")
+			if !ok || strings.Contains(attrs, "checked") || strings.Contains(attrs, "required") {
+				t.Fatal("choice must be optional and empty")
+			}
+		}
+		if !strings.Contains(page, "Bei Nein oder ohne Auswahl") || !strings.Contains(page, "Verschiebung derselben Buchung") || !strings.Contains(page, "fünf Minuten") || !strings.Contains(page, "sieben Tage nach Freigabe") {
+			t.Fatal("missing disclosure")
+		}
 	}
 	var reused string
 	for i, test := range []struct {

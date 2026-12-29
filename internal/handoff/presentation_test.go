@@ -51,10 +51,16 @@ func TestPresentedChoiceProof(t *testing.T) {
 }
 
 func TestSameBookingChoice(t *testing.T) {
+	for _, version := range []string{"example-v3", "example-v4"} {
+		t.Run(version, func(t *testing.T) { checkSameBookingChoice(t, version) })
+	}
+}
+
+func checkSameBookingChoice(t *testing.T, version string) {
 	yes, no := true, false
 	for _, answer := range []*bool{&yes, &no, nil} {
 		for _, early := range []bool{false, true} {
-			f := setupChoice(t, "intro", "example-v3", "de", answer)
+			f := setupChoice(t, "intro", version, "de", answer)
 			f.setURL(t, "https://meet.google.com/abc-defg-hij")
 			now := f.start.Add(-time.Hour)
 			if !early {
@@ -153,5 +159,36 @@ func TestOptionalLocalizedLimits(t *testing.T) {
 				t.Errorf("missing %s disclosure: %s", lang, word)
 			}
 		}
+	}
+}
+
+func TestMeetingPolicyIsolation(t *testing.T) {
+	v3 := Config{Version: "example-v3", Operator: "Example"}
+	v4 := v3
+	v4.Version = "example-v4"
+	for _, lang := range []string{"de", "en", "es", "zh"} {
+		old, current := v3.Present("first", lang), v4.Present("first", lang)
+		if !current.Checkbox() || old.Checkbox() || current.Label == old.Label || current.Details == old.Details || current.PrivacyLabel == old.PrivacyLabel || v3.Notice(lang).Text == v4.Notice(lang).Text {
+			t.Fatal(lang)
+		}
+		for _, token := range []string{old.PresentationToken, current.PresentationToken} {
+			raw := json.RawMessage(fmt.Sprintf(`{"notice_version":"example-v4","lang":%q,"accepted":true,"presentation_token":%q}`, lang, token))
+			v, _, answer, h := v4.PresentedChoice("first", raw)
+			if (v != "" && answer != nil && *answer && len(h) == 32) != (token == current.PresentationToken) {
+				t.Fatal("cross-policy token", lang)
+			}
+		}
+	}
+	yes, no := true, false
+	for _, answer := range []*bool{&yes, &no, nil} {
+		f := setupChoice(t, "intro", v3.Version, "de", answer)
+		f.setURL(t, "https://meet.google.com/abc-defg-hij")
+		f.sync(t, f.start)
+		f.cfg.Version = v4.Version
+		f.sync(t, f.start)
+		f.verifyRetired(t, 2)
+		f.cfg.Version = v3.Version
+		f.sync(t, f.start)
+		f.verifyRetired(t, 2)
 	}
 }

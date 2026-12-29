@@ -288,7 +288,7 @@ func snapshot(ctx context.Context, db *sql.DB, cfg Config, id string, now time.T
 		}
 		e = event{ID: id, Cancelled: true}
 	}
-	// V3 follows the same booking. Only v2 affirmative choices expire on a move.
+	// A signed choice follows the same booking. Only v2 affirmative choices expire on a move.
 	if !cancel && consentRevision == 1 && (accepted.Valid || presented) && (presented || !accepted.Bool || revision <= 1) &&
 		choice.Version == cfg.Version && cfg.Offer(choice.Lang) != nil {
 		if accepted.Valid {

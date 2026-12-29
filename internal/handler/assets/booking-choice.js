@@ -7,6 +7,20 @@ function visibleChoice(field, offer, phone) {
       (!element.checkVisibility || element.checkVisibility({opacityProperty:true, visibilityProperty:true}));
   }
   if (!offer || phone || !visible(field)) return;
+  if (offer.notice_version?.endsWith('-v4')) {
+    const inputs = field.querySelectorAll('input');
+    const box = inputs[0], label = field.querySelector('label'), text = field.querySelector('label span');
+    const link = field.querySelector('a');
+    if (!visible(label) || !visible(text) || !visible(link) || inputs.length !== 1 ||
+        !visible(box) || box.type !== 'checkbox' || box.closest('label') !== label ||
+        box.defaultChecked || box.indeterminate || box.required || label.contains(link) ||
+        text.textContent !== offer.label || link.textContent !== offer.privacy_label ||
+        link.getAttribute('href') !== offer.privacy_url ||
+        typeof offer.presentation_token !== 'string' || !/^[A-Za-z0-9_-]{75}$/.test(offer.presentation_token) ||
+        (!box.checked && field.choiceCleared)) return;
+    return {notice_version:offer.notice_version, lang:offer.lang, accepted:box.checked ? true : null,
+      presentation_token:offer.presentation_token};
+  }
   const radios = Array.from(field.querySelectorAll('input[type="radio"]'));
   if (!visible(field.querySelector('legend')) || !visible(field.querySelector('#recording-details')) ||
       !visible(field.querySelector('a')) || radios.length !== 2 ||

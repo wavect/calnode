@@ -18,7 +18,7 @@ import (
 var presentationKey = []byte(rand.Text())
 
 func (c Config) Optional() bool {
-	return strings.HasSuffix(c.Version, "-v3") && noticeVersion.MatchString(c.Version)
+	return (strings.HasSuffix(c.Version, "-v3") || strings.HasSuffix(c.Version, "-v4")) && noticeVersion.MatchString(c.Version)
 }
 
 func (c Config) Present(eventID, lang string) *Offer {

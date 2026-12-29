@@ -112,7 +112,7 @@ func setupChoice(t *testing.T, kind, version, lang string, accepted *bool) fixtu
 	check(t, err)
 	start := time.Date(2030, 4, 4, 10, 0, 0, 0, time.FixedZone("CEST", 7200))
 	var presentation []byte
-	if strings.HasSuffix(version, "-v3") {
+	if (Config{Version: version}).Optional() {
 		presentation = make([]byte, 32)
 	}
 	b, err := booking.New(database).Create(t.Context(), booking.CreateParams{

@@ -25,6 +25,9 @@ func (c Config) Offer(lang string) *Offer {
 		return nil
 	}
 	o := &Offer{Version: c.Version, Lang: lang}
+ if o.Checkbox() {
+  return c.meetingOffer(o)
+ }
 	switch lang {
 	case "de":
 		o.Label = "Möchtest du nach dem Termin eine kostenlose Gesprächszusammenfassung?"

@@ -37,7 +37,7 @@ type generation struct {
 	count int
 }
 
-var errSchedule = errors.New("private schedule requires a v3 offer, private IPv4 listener, server key pair, dedicated client CA and exact client leaf")
+var errSchedule = errors.New("private schedule requires a v3 or v4 offer, private IPv4 listener, server key pair, dedicated client CA and exact client leaf")
 
 func loadSchedule(dir string) (*schedule, error) {
 	addr, err := netip.ParseAddrPort(os.Getenv("BOOKING_HANDOFF_LISTEN"))
@@ -141,7 +141,7 @@ func (g *generation) fresh(ctx context.Context, dir string) bool {
 }
 
 func (g *generation) add(e event, line []byte) error {
-	// V3 only. Do not retain tokens, changed choices, or unpublished disk files.
+	// Signed offers only. Do not retain tokens, changed choices, or unpublished disk files.
 	if !e.Cancelled && (e.Revision < 1 || e.Consent == nil || e.Consent.Verified || len(e.Attendees) < 2 || e.Consent.Email != e.Attendees[0].Email) {
 		return errSchedule
 	}
