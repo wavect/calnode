@@ -193,45 +193,62 @@ func TestMeetingPolicyIsolation(t *testing.T) {
 	}
 }
 
-func TestGermanCaptionPreservesOnlyExactStoredTerms(t *testing.T) {
-	yes, no := true, false
-	for _, answer := range []*bool{&yes, &no, nil} {
-		f := setupChoice(t, "intro", "example-v4", "de", answer)
-		f.cfg.Operator = "Example"
-		f.cfg.PrivacyDE = "https://example.invalid/de/privacy"
-		o := f.cfg.Offer("de")
-		if o.Label != "Auf Example-Servern aufzeichnen und per KI zusammenfassen" || o.PrivacyLabel != "Datenschutz" {
-			t.Fatal("wrong caption")
-		}
-		o.Label = "Gespräch für eine kostenlose KI-Zusammenfassung aufzeichnen"
-		o.PrivacyLabel = "Details & Datenschutz"
-		prior := hashOffer(o)
-		if bytes.Equal(prior, f.cfg.OfferHash("de")) || f.cfg.MatchesStoredOffer("en", prior) {
-			t.Fatal("wrong proof scope")
-		}
-		current := f.cfg.Present("first", "de")
-		data, err := base64.RawURLEncoding.DecodeString(current.PresentationToken)
-		check(t, err)
-		raw := json.RawMessage(fmt.Sprintf(`{"notice_version":"example-v4","lang":"de","accepted":true,"presentation_token":%q}`, signedOffer("first", o, data[:24])))
-		if v, _, _, _ := f.cfg.PresentedChoice("first", raw); v != "" {
-			t.Fatal("accepted a stale presentation")
-		}
-		_, err = f.db.Exec("UPDATE booking_handoff SET offer_hash=? WHERE booking_id=?", prior, f.id)
-		check(t, err)
-		f.setURL(t, "https://meet.google.com/abc-defg-hij")
-		f.sync(t, f.start)
-		var retired, revision int
-		check(t, f.db.QueryRow("SELECT retired,revision FROM booking_handoff WHERE booking_id=?", f.id).Scan(&retired, &revision))
-		if retired != 0 || revision != 1 {
-			t.Fatal("caption change retired a booking")
-		}
-		changed := f.cfg
-		changed.Operator = "Other"
-		if changed.MatchesStoredOffer("de", prior) {
-			t.Fatal("accepted a different operator")
-		}
-		f.cfg.PrivacyDE += "/changed"
-		f.sync(t, f.start)
-		f.verifyRetired(t, 2)
+func TestLocalizedCaptionsPreserveOnlyExactStoredTerms(t *testing.T) {
+	for _, tc := range []struct{ lang, label, link, previous, priorLink string }{
+		{"de", "Auf Example-Servern aufzeichnen und per KI zusammenfassen", "Datenschutz", "Gespräch für eine kostenlose KI-Zusammenfassung aufzeichnen", "Details & Datenschutz"},
+		{"en", "Record and summarize with AI on Example servers", "Privacy", "Record this meeting for a free AI summary", "Details & privacy"},
+		{"es", "Grabar y resumir con IA en servidores de Example", "Privacidad", "Grabar la reunión para obtener un resumen gratuito con IA", "Detalles y privacidad"},
+		{"zh", "在 Example 服务器上录制会议并生成 AI 摘要", "隐私政策", "录制本次会议以生成免费 AI 摘要", "详情与隐私"},
+	} {
+		t.Run(tc.lang, func(t *testing.T) {
+			yes, no := true, false
+			for _, answer := range []*bool{&yes, &no, nil} {
+				f := setupChoice(t, "intro", "example-v4", tc.lang, answer)
+				f.cfg.Operator = "Example"
+				privacy := map[string]*string{"de": &f.cfg.PrivacyDE, "en": &f.cfg.PrivacyEN, "es": &f.cfg.PrivacyES, "zh": &f.cfg.PrivacyZH}[tc.lang]
+				*privacy = "https://example.invalid/" + tc.lang + "/privacy"
+				o := f.cfg.Offer(tc.lang)
+				if o.Label != tc.label || o.PrivacyLabel != tc.link {
+					t.Fatal("wrong caption")
+				}
+				o.Label, o.PrivacyLabel = tc.previous, tc.priorLink
+				prior := hashOffer(o)
+				if bytes.Equal(prior, f.cfg.OfferHash(tc.lang)) || !f.cfg.MatchesStoredOffer(tc.lang, prior) {
+					t.Fatal("wrong proof scope")
+				}
+				for _, lang := range []string{"de", "en", "es", "zh"} {
+					if lang != tc.lang && f.cfg.MatchesStoredOffer(lang, prior) {
+						t.Fatal("cross-language match")
+					}
+				}
+				current := f.cfg.Present("first", tc.lang)
+				data, err := base64.RawURLEncoding.DecodeString(current.PresentationToken)
+				check(t, err)
+				raw := json.RawMessage(fmt.Sprintf(`{"notice_version":"example-v4","lang":%q,"accepted":true,"presentation_token":%q}`, tc.lang, signedOffer("first", o, data[:24])))
+				if v, _, _, _ := f.cfg.PresentedChoice("first", raw); v != "" {
+					t.Fatal("accepted a stale presentation")
+				}
+				_, err = f.db.Exec("UPDATE booking_attendees SET locale=? WHERE booking_id=?", tc.lang, f.id)
+				check(t, err)
+				_, err = f.db.Exec("UPDATE booking_handoff SET offer_hash=? WHERE booking_id=?", prior, f.id)
+				check(t, err)
+				f.setURL(t, "https://meet.google.com/abc-defg-hij")
+				f.sync(t, f.start)
+				var retired, revision int
+				var stored []byte
+				check(t, f.db.QueryRow("SELECT retired,revision,offer_hash FROM booking_handoff WHERE booking_id=?", f.id).Scan(&retired, &revision, &stored))
+				if retired != 0 || revision != 1 || !bytes.Equal(stored, prior) {
+					t.Fatal("caption change affected a booking")
+				}
+				changed := f.cfg
+				changed.Operator = "Other"
+				if changed.MatchesStoredOffer(tc.lang, prior) {
+					t.Fatal("accepted a different operator")
+				}
+				*privacy += "/changed"
+				f.sync(t, f.start)
+				f.verifyRetired(t, 2)
+			}
+		})
 	}
 }

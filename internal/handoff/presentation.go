@@ -45,7 +45,7 @@ func (c Config) OfferHash(lang string) []byte {
 	return hashOffer(offer)
 }
 
-// MatchesStoredOffer checks existing bookings only. The previous German v4
+// MatchesStoredOffer checks existing bookings only. The previous v4
 // caption described the same terms. Reconstruct that exact offer, retaining
 // the operator, details, privacy URL and version. Never accept old form tokens.
 func (c Config) MatchesStoredOffer(lang string, stored []byte) bool {
@@ -59,11 +59,21 @@ func (c Config) MatchesStoredOffer(lang string, stored []byte) bool {
 	if hmac.Equal(stored, hashOffer(o)) {
 		return true
 	}
-	if lang != "de" || !o.Checkbox() {
+	if !o.Checkbox() {
 		return false
 	}
-	o.Label = "Gespräch für eine kostenlose KI-Zusammenfassung aufzeichnen"
-	o.PrivacyLabel = "Details & Datenschutz"
+	switch lang {
+	case "de":
+		o.Label, o.PrivacyLabel = "Gespräch für eine kostenlose KI-Zusammenfassung aufzeichnen", "Details & Datenschutz"
+	case "en":
+		o.Label, o.PrivacyLabel = "Record this meeting for a free AI summary", "Details & privacy"
+	case "es":
+		o.Label, o.PrivacyLabel = "Grabar la reunión para obtener un resumen gratuito con IA", "Detalles y privacidad"
+	case "zh":
+		o.Label, o.PrivacyLabel = "录制本次会议以生成免费 AI 摘要", "详情与隐私"
+	default:
+		return false
+	}
 	return hmac.Equal(stored, hashOffer(o))
 }
 
