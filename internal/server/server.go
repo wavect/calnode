@@ -376,6 +376,14 @@ func New(ctx context.Context, cfg *config.Config, db *sql.DB, logger *slog.Logge
 	}
 	mux := http.NewServeMux()
 	h.AppointmentDesign.RegisterReferenceStop(mux)
+	if !cfg.DemoMode && cfg.Handoff.Dir != "" {
+		waitChoices := h.StartCallChoices(ctx, mux)
+		previous := drain
+		drain = func() {
+			previous()
+			waitChoices()
+		}
+	}
 
 	// Ops
 	mux.HandleFunc("GET /healthz", h.Healthz)
