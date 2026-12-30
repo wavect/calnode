@@ -55,6 +55,11 @@ func (h *Handler) ConnectCalendar(w http.ResponseWriter, r *http.Request) {
 // Phase 1 resolves to the primary provider (Google). When a second provider is added,
 // the provider will be encoded in the state and resolved here.
 func (h *Handler) CalendarCallback(w http.ResponseWriter, r *http.Request) {
+	meetHeaders(w)
+	if strings.HasPrefix(r.URL.Query().Get("state"), meetPrefix) {
+		h.RequireAuth(h.finishGoogleMeet)(w, r)
+		return
+	}
 	svc := h.getCal()
 	if svc == nil || !svc.Any() {
 		h.writeError(w, http.StatusNotImplemented, "Calendar integration not configured")

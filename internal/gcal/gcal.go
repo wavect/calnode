@@ -172,7 +172,39 @@ func (c *Client) buildClient(ctx context.Context, userID, accessEnc, refreshEnc,
 	saving := &oauthstore.SavingTokenSource{
 		Inner: oauth2.ReuseTokenSource(nil, c.config.TokenSource(ctx, tok)),
 		Save: func(ctx context.Context, t *oauth2.Token) error {
-			return c.saveToken(ctx, userID, calID, accountEmail, t)
+			// A late refresh must not overwrite a newer grant or recreate a disconnected row.
+			if t.AccessToken == string(access) && t.RefreshToken == refresh {
+				return nil
+			}
+			next, err := c.encrypt([]byte(t.AccessToken))
+			if err != nil {
+				return err
+			}
+			nextRefresh := refreshEnc
+			if t.RefreshToken != "" && t.RefreshToken != refresh {
+				nextRefresh, err = c.encrypt([]byte(t.RefreshToken))
+				if err != nil {
+					return err
+				}
+			}
+			res, err := c.db.ExecContext(ctx, `UPDATE calendar_connections SET access_token_enc=?,refresh_token_enc=?,expiry_at=?
+                WHERE provider='google' AND user_id=? AND COALESCE(account_email,'')=?
+                AND access_token_enc=? AND COALESCE(refresh_token_enc,'')=?`,
+				next, nextRefresh, t.Expiry.UTC().Format(time.RFC3339), userID, accountEmail, accessEnc, refreshEnc)
+			if err != nil {
+				return err
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if n == 1 {
+				accessEnc, refreshEnc = next, nextRefresh
+				if t.RefreshToken != "" {
+					refresh = t.RefreshToken
+				}
+			}
+			return nil
 		},
 		Logger: c.logger,
 		LogMsg: "gcal: failed to persist refreshed token",
