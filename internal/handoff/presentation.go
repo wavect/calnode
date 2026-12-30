@@ -42,6 +42,32 @@ func (c Config) OfferHash(lang string) []byte {
 	if offer == nil {
 		return nil
 	}
+	return hashOffer(offer)
+}
+
+// MatchesStoredOffer checks existing bookings only. The previous German v4
+// caption described the same terms. Reconstruct that exact offer, retaining
+// the operator, details, privacy URL and version. Never accept old form tokens.
+func (c Config) MatchesStoredOffer(lang string, stored []byte) bool {
+	if len(stored) != sha256.Size || !c.Optional() {
+		return false
+	}
+	o := c.Offer(lang)
+	if o == nil {
+		return false
+	}
+	if hmac.Equal(stored, hashOffer(o)) {
+		return true
+	}
+	if lang != "de" || !o.Checkbox() {
+		return false
+	}
+	o.Label = "Gespräch für eine kostenlose KI-Zusammenfassung aufzeichnen"
+	o.PrivacyLabel = "Details & Datenschutz"
+	return hmac.Equal(stored, hashOffer(o))
+}
+
+func hashOffer(offer *Offer) []byte {
 	data, err := json.Marshal(offer)
 	if err != nil {
 		return nil

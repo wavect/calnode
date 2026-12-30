@@ -11,8 +11,8 @@ func (o *Offer) Checkbox() bool { return strings.HasSuffix(o.Version, "-v4") }
 func (c Config) meetingOffer(o *Offer) *Offer {
 	switch o.Lang {
 	case "de":
-		o.Label = "Gespräch für eine kostenlose KI-Zusammenfassung aufzeichnen"
-		o.PrivacyLabel, o.PrivacyURL = "Details & Datenschutz", c.PrivacyDE
+		o.Label = "Auf " + c.Operator + "-Servern aufzeichnen und per KI zusammenfassen"
+		o.PrivacyLabel, o.PrivacyURL = "Datenschutz", c.PrivacyDE
 		o.YesLabel, o.NoLabel = "Mit Aufnahme", "Ohne Aufnahme"
 		o.Details = "Dein Ja gilt freiwillig für dieses Gespräch, auch nach einer Verschiebung. Ohne Ja keine Aufnahme. Bei Nein oder leerem Feld können wir einmal per E-Mail nachfragen. Du kannst jederzeit widersprechen oder widerrufen. Der Termin bleibt gleich. " + c.Operator + " informiert alle vor der Aufnahme. Auch spätere Gäste können aufgenommen werden. Dein Ja ist keine Einwilligung anderer. Die Aufnahme beginnt ab zwei Personen, läuft bei nur einer Person höchstens fünf Minuten weiter und endet sofort bei Widerspruch, leerem Raum oder Gesprächsende. Bei Rückkehr ist kein neues Ja nötig. Ton, Video und geteilte Bildschirme werden auf eigenen Systemen in Österreich aufgezeichnet, gespeichert, transkribiert und mit KI zusammengefasst. Die Videoplattform verarbeitet das Gespräch weiterhin. Nur manuell geprüfter Text kann nach gesonderter Empfängerprüfung freigegeben werden. Der persönliche Zugang endet spätestens sieben Tage nach Freigabe, bei Widerruf oder Fristablauf früher."
 	case "en":

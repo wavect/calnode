@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"bytes"
 	"context"
 
 	"github.com/calnode/calnode/internal/booking"
@@ -45,7 +44,7 @@ func (h *Handler) handoffNotice(ctx context.Context, id, lang string) *handoff.N
 	}
 	// A prior booking must not receive the current policy on a later move.
 	if h.handoff.Optional() || len(hash) > 0 {
-		if version != h.handoff.Version || len(hash) == 0 || !bytes.Equal(hash, h.handoff.OfferHash(originalLang)) {
+		if version != h.handoff.Version || len(hash) == 0 || !h.handoff.MatchesStoredOffer(originalLang, hash) {
 			return nil
 		}
 	}

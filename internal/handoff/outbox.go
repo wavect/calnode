@@ -244,7 +244,7 @@ func snapshot(ctx context.Context, db *sql.DB, cfg Config, id string, now time.T
 	// Only initial, valid presentations can enter the optional feed.
 	// Switching versions must not re-enrol old bookings.
 	optional := cfg.Optional() || presented
-	cancel := optional && (!cfg.Optional() || !presented || !eligible || len(notice) != sha256.Size || !bytes.Equal(notice, cfg.OfferHash(choice.Lang)) || consentRevision != 1 || choice.Version != cfg.Version || cfg.Offer(choice.Lang) == nil)
+	cancel := optional && (!cfg.Optional() || !presented || !eligible || len(notice) != sha256.Size || !cfg.MatchesStoredOffer(choice.Lang, notice) || consentRevision != 1 || choice.Version != cfg.Version || cfg.Offer(choice.Lang) == nil)
 	cancel = cancel || retired || status != "confirmed" || cfg.Events[eventID] != e.Kind
 	if !cancel {
 		s, startErr := time.Parse(time.RFC3339, start)
