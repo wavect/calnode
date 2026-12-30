@@ -192,3 +192,46 @@ func TestMeetingPolicyIsolation(t *testing.T) {
 		f.verifyRetired(t, 2)
 	}
 }
+
+func TestGermanCaptionPreservesOnlyExactStoredTerms(t *testing.T) {
+	yes, no := true, false
+	for _, answer := range []*bool{&yes, &no, nil} {
+		f := setupChoice(t, "intro", "example-v4", "de", answer)
+		f.cfg.Operator = "Example"
+		f.cfg.PrivacyDE = "https://example.invalid/de/privacy"
+		o := f.cfg.Offer("de")
+		if o.Label != "Auf Example-Servern aufzeichnen und per KI zusammenfassen" || o.PrivacyLabel != "Datenschutz" {
+			t.Fatal("wrong caption")
+		}
+		o.Label = "Gespräch für eine kostenlose KI-Zusammenfassung aufzeichnen"
+		o.PrivacyLabel = "Details & Datenschutz"
+		prior := hashOffer(o)
+		if bytes.Equal(prior, f.cfg.OfferHash("de")) || f.cfg.MatchesStoredOffer("en", prior) {
+			t.Fatal("wrong proof scope")
+		}
+		current := f.cfg.Present("first", "de")
+		data, err := base64.RawURLEncoding.DecodeString(current.PresentationToken)
+		check(t, err)
+		raw := json.RawMessage(fmt.Sprintf(`{"notice_version":"example-v4","lang":"de","accepted":true,"presentation_token":%q}`, signedOffer("first", o, data[:24])))
+		if v, _, _, _ := f.cfg.PresentedChoice("first", raw); v != "" {
+			t.Fatal("accepted a stale presentation")
+		}
+		_, err = f.db.Exec("UPDATE booking_handoff SET offer_hash=? WHERE booking_id=?", prior, f.id)
+		check(t, err)
+		f.setURL(t, "https://meet.google.com/abc-defg-hij")
+		f.sync(t, f.start)
+		var retired, revision int
+		check(t, f.db.QueryRow("SELECT retired,revision FROM booking_handoff WHERE booking_id=?", f.id).Scan(&retired, &revision))
+		if retired != 0 || revision != 1 {
+			t.Fatal("caption change retired a booking")
+		}
+		changed := f.cfg
+		changed.Operator = "Other"
+		if changed.MatchesStoredOffer("de", prior) {
+			t.Fatal("accepted a different operator")
+		}
+		f.cfg.PrivacyDE += "/changed"
+		f.sync(t, f.start)
+		f.verifyRetired(t, 2)
+	}
+}
