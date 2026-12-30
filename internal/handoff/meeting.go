@@ -16,18 +16,18 @@ func (c Config) meetingOffer(o *Offer) *Offer {
 		o.YesLabel, o.NoLabel = "Mit Aufnahme", "Ohne Aufnahme"
 		o.Details = "Dein Ja gilt freiwillig für dieses Gespräch, auch nach einer Verschiebung. Ohne Ja keine Aufnahme. Bei Nein oder leerem Feld können wir einmal per E-Mail nachfragen. Du kannst jederzeit widersprechen oder widerrufen. Der Termin bleibt gleich. " + c.Operator + " informiert alle vor der Aufnahme. Auch spätere Gäste können aufgenommen werden. Dein Ja ist keine Einwilligung anderer. Die Aufnahme beginnt ab zwei Personen, läuft bei nur einer Person höchstens fünf Minuten weiter und endet sofort bei Widerspruch, leerem Raum oder Gesprächsende. Bei Rückkehr ist kein neues Ja nötig. Ton, Video und geteilte Bildschirme werden auf eigenen Systemen in Österreich aufgezeichnet, gespeichert, transkribiert und mit KI zusammengefasst. Die Videoplattform verarbeitet das Gespräch weiterhin. Nur manuell geprüfter Text kann nach gesonderter Empfängerprüfung freigegeben werden. Der persönliche Zugang endet spätestens sieben Tage nach Freigabe, bei Widerruf oder Fristablauf früher."
 	case "en":
-		o.Label = "Record this meeting for a free AI summary"
-		o.PrivacyLabel, o.PrivacyURL = "Details & privacy", c.PrivacyEN
+		o.Label = "Record and summarize with AI on " + c.Operator + " servers"
+		o.PrivacyLabel, o.PrivacyURL = "Privacy", c.PrivacyEN
 		o.YesLabel, o.NoLabel = "Record", "Do not record"
 		o.Details = "Your optional choice covers this meeting even if rescheduled. No recording without your Yes. If you say No or leave this blank, we may ask once by email. You can object or withdraw at any time. Your appointment stays the same. " + c.Operator + " informs everyone before recording. Late arrivals may also be recorded. Your choice is not consent on behalf of others. Recording starts with at least two people, continues for up to five minutes with one and stops immediately on objection, when the room empties or the call ends. No repeat approval on return. We record and store audio, video and shared screens, transcribe and prepare AI summaries on our own systems in Austria. The meeting platform still processes the call. Only manually reviewed summary text may be released after a separate recipient check. Personal access ends within seven days of release or sooner upon withdrawal or expiry."
 	case "es":
-		o.Label = "Grabar la reunión para obtener un resumen gratuito con IA"
-		o.PrivacyLabel, o.PrivacyURL = "Detalles y privacidad", c.PrivacyES
+		o.Label = "Grabar y resumir con IA en servidores de " + c.Operator
+		o.PrivacyLabel, o.PrivacyURL = "Privacidad", c.PrivacyES
 		o.YesLabel, o.NoLabel = "Con grabación", "Sin grabación"
 		o.Details = "Tu elección es voluntaria y sigue siendo válida si se cambia la hora de esta reunión. Sin tu sí no grabamos. Si eliges No o lo dejas en blanco, podemos preguntar una vez por correo. Puedes oponerte o retirar tu permiso en cualquier momento. La cita es la misma. " + c.Operator + " avisa a todos antes de grabar. Quienes lleguen después también pueden aparecer en la grabación. Tu decisión no implica el consentimiento de otros. La grabación empieza con al menos dos personas y puede continuar hasta cinco minutos si queda una. Se detiene de inmediato si alguien se opone, la sala queda vacía o termina la reunión. Al volver no hay que aceptar otra vez. Grabamos y almacenamos audio, vídeo y pantallas compartidas, transcribimos y resumimos con IA en sistemas propios en Austria. La plataforma sigue procesando la llamada. Solo podemos compartir el texto revisado por una persona tras verificar al destinatario por separado. El acceso personal dura hasta siete días desde su concesión y termina antes si se retira el permiso o vence el plazo."
 	case "zh":
-		o.Label = "录制本次会议以生成免费 AI 摘要"
-		o.PrivacyLabel, o.PrivacyURL = "详情与隐私", c.PrivacyZH
+		o.Label = "在 " + c.Operator + " 服务器上录制会议并生成 AI 摘要"
+		o.PrivacyLabel, o.PrivacyURL = "隐私政策", c.PrivacyZH
 		o.YesLabel, o.NoLabel = "录制", "不录制"
 		o.Details = "是否同意完全自愿，不影响预约，同一预约改期后仍有效。未经你同意不会录制。如选择否或留空，我们可能通过邮件再询问一次。你可随时反对或撤回。" + c.Operator + " 会在录制前通知所有人。稍后加入的人也可能被录制。你的决定不代表他人同意。至少两人在场才开始录制，只剩一人时最多继续五分钟。有人反对、会议室无人或通话结束时立即停止。返回时无需再次同意。我们在奥地利自有系统上录制和存储音频、视频和共享屏幕内容，并进行转写和 AI 摘要处理。会议平台仍会处理通话内容。仅在单独核实接收者身份后，我们才可能向其提供经人工审核的摘要文本。个人访问权限从发布起最长七天，撤回或更早到期时立即失效。"
 	default:
