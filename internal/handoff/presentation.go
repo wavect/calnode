@@ -45,9 +45,9 @@ func (c Config) OfferHash(lang string) []byte {
 	return hashOffer(offer)
 }
 
-// MatchesStoredOffer checks existing bookings only. The previous v4
-// caption described the same terms. Reconstruct that exact offer, retaining
-// the operator, details, privacy URL and version. Never accept old form tokens.
+// Keep the original offer hash for older bookings. Consumers must use
+// that stored hash to distinguish human review from automated delivery.
+// Never accept a historical presentation token on a new booking.
 func (c Config) MatchesStoredOffer(lang string, stored []byte) bool {
 	if len(stored) != sha256.Size || !c.Optional() {
 		return false
@@ -61,6 +61,12 @@ func (c Config) MatchesStoredOffer(lang string, stored []byte) bool {
 	}
 	if !o.Checkbox() {
 		return false
+	}
+	if !restoreReviewedTerms(o) {
+		return false
+	}
+	if hmac.Equal(stored, hashOffer(o)) {
+		return true
 	}
 	switch lang {
 	case "de":
@@ -127,4 +133,26 @@ func (c Config) PresentedChoice(eventID string, raw json.RawMessage) (string, st
 	}
 	digest := sha256.Sum256(data)
 	return version, lang, answer, digest[:]
+}
+
+// Both historical v4 captions used the same review clause.
+func restoreReviewedTerms(o *Offer) bool {
+	var current, prior string
+	switch o.Lang {
+	case "de":
+		current, prior = "Nur die ausgewählte Person erhält Zugriff auf die KI-Zusammenfassung.", "Nur manuell geprüfter Text kann nach gesonderter Empfängerprüfung freigegeben werden."
+	case "en":
+		current, prior = "Only the selected recipient can access the AI summary.", "Only manually reviewed summary text may be released after a separate recipient check."
+	case "es":
+		current, prior = "Solo la persona seleccionada puede acceder al resumen de IA.", "Solo podemos compartir el texto revisado por una persona tras verificar al destinatario por separado."
+	case "zh":
+		current, prior = "仅指定接收人可以查阅 AI 文字摘要。", "仅在单独核实接收者身份后，我们才可能向其提供经人工审核的摘要文本。"
+	default:
+		return false
+	}
+	if strings.Count(o.Details, current) != 1 {
+		return false
+	}
+	o.Details = strings.Replace(o.Details, current, prior, 1)
+	return true
 }

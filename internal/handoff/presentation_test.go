@@ -211,6 +211,13 @@ func TestLocalizedCaptionsPreserveOnlyExactStoredTerms(t *testing.T) {
 				if o.Label != tc.label || o.PrivacyLabel != tc.link {
 					t.Fatal("wrong caption")
 				}
+				if !restoreReviewedTerms(o) {
+					t.Fatal("missing recipient notice")
+				}
+				previous := hashOffer(o)
+				if bytes.Equal(previous, f.cfg.OfferHash(tc.lang)) || !f.cfg.MatchesStoredOffer(tc.lang, previous) {
+					t.Fatal("historical review clause lost")
+				}
 				o.Label, o.PrivacyLabel = tc.previous, tc.priorLink
 				prior := hashOffer(o)
 				if bytes.Equal(prior, f.cfg.OfferHash(tc.lang)) || !f.cfg.MatchesStoredOffer(tc.lang, prior) {
