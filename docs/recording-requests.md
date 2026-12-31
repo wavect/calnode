@@ -9,13 +9,17 @@ Set `RECORDING_REQUEST_ACCOUNT` to that calendar owner's primary address.
 Use a dedicated organization domain. Its addresses and subdomains are excluded.
 Leave `RECORDING_REQUEST_MODE` unset to disable the feature.
 
-* `preview` reconciles the next five hours and meetings in progress every
-  30 seconds. It never issues a new link or sends an email.
-* `send` additionally reserves one private message per external recipient,
-  between four hours and one minute before the meeting. Unanswered booking
-  options have a 130-minute delay after booking. A missed window is skipped.
-  A prior decision suppresses new requests. A transport failure may leave
-  a message undelivered. Reservations are deliberately never retried.
+* `preview` reconciles bookings and calendar events every 30 seconds. It never
+  issues a new link or sends an email.
+* `send` reserves at most one private message per external recipient. For a
+  confirmed Calnode booking with an unanswered option, the first eligible
+  refresh is one hour after creation, even for calls scheduled weeks ahead.
+  The original booking time and contact limit survive a reschedule.
+  A recorded yes or no suppresses the request.
+* Calendar-only events keep the five-hour lookup and four-hour send window.
+  Both sources skip requests with one minute or less until the start.
+  A transport failure may leave a message undelivered. Reservations are
+  deliberately never retried.
 * Incoming invitations must be accepted. Owner events and incoming invitations
   use the same Meet, Zoom and Teams link validation. Calnode bookings take
   priority over overlapping calendar entries. An ambiguous room is skipped.
