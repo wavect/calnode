@@ -110,3 +110,87 @@ func TestConflictingCalendarCopies(t *testing.T) {
 		b.End.DateTime = now.Add(4 * time.Hour).Format(time.RFC3339)
 	}
 }
+
+func TestEarlyBookingRequest(t *testing.T) {
+	ctx := context.Background()
+	d := fixture(t)
+	host, et := uid.New(), uid.New()
+	if _, err := d.Exec("INSERT INTO users (id,email,name,iana_timezone) VALUES (?,?, 'Host','UTC')", host, owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec("INSERT INTO event_types (id,user_id,slug,name,duration_minutes,location_type) VALUES (?,?,'demo','Call',30,'google_meet')", et, host); err != nil {
+		t.Fatal(err)
+	}
+	cfg := handoff.Config{Version: "example-v4", Events: map[string]string{et: "intro"}}
+	start := now.Add(14 * 24 * time.Hour)
+	b, err := booking.New(d).Create(ctx, booking.CreateParams{
+		PresentationHash: make([]byte, 32), OfferHash: cfg.OfferHash("en"), EventTypeID: et, HostIDs: []string{host},
+		StartAt: start, EndAt: start.Add(30 * time.Minute), LocationType: "google_meet", HandoffKind: "intro",
+		ConsentVersion: cfg.Version, ConsentLang: "en", Organizer: booking.Attendee{Name: "Example", Email: "caller@outside.invalid", Locale: "en"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = d.Exec("UPDATE bookings SET location_value='https://meet.google.com/abc-defg-hij',created_at=? WHERE id=?", now.Format(time.RFC3339), b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = d.Exec("UPDATE booking_handoff SET revision=1,fingerprint=zeroblob(32) WHERE booking_id=?", b.ID); err != nil {
+		t.Fatal(err)
+	}
+	refresh := func(at time.Time, send bool, want int) []Request {
+		t.Helper()
+		booked, err := Bookings(ctx, d, owner, cfg, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := (Ledger{DB: d, Owner: owner}).Refresh(ctx, booked, at, send)
+		if err != nil || len(req) != want {
+			t.Fatalf("at %v got %d requests, want %d, err=%v", at, len(req), want, err)
+		}
+		return req
+	}
+	due := now.Add(time.Hour)
+	refresh(due.Add(-time.Second), true, 0)
+	refresh(due, false, 0)
+	r := refresh(due, true, 1)[0]
+	l := Ledger{DB: d, Owner: owner}
+	if !l.CanSend(ctx, r, due) {
+		t.Fatal("request suppressed")
+	}
+	later := due.Add(24 * time.Hour)
+	refresh(later, true, 0)
+	if _, err := l.Respond(ctx, r.Token, "yes", later); err != nil {
+		t.Fatal("link before calendar window", err)
+	}
+	refresh(start.Add(-4*time.Hour), true, 0)
+	if err := booking.New(d).CancelByID(ctx, b.ID, "test"); err != nil {
+		t.Fatal(err)
+	}
+	refresh(start.Add(-3*time.Hour), true, 0)
+	if state, err := l.State(ctx, Hash("https://meet.google.com/abc-defg-hij"), start.Unix(), start.Add(30*time.Minute).Unix(), start.Add(-3*time.Hour)); err != nil || state != "closed" {
+		t.Fatal("cancellation did not invalidate the early choice", state, err)
+	}
+}
+
+func TestCalendarWindowAndLastMinuteCutoff(t *testing.T) {
+	ctx := context.Background()
+	c, _ := sample("https://meet.google.com/abc-defg-hij").Resolve(owner)
+	origin := time.Unix(c.Start, 0)
+	for _, step := range []struct {
+		lead    time.Duration
+		booking bool
+		want    int
+	}{
+		{6 * time.Hour, false, 0},
+		{4*time.Hour + time.Second, false, 0},
+		{4 * time.Hour, false, 2},
+		{time.Minute, true, 0},
+	} {
+		l := ledger(t)
+		c.fromBooking = step.booking
+		req, err := l.Refresh(ctx, []Call{c}, origin.Add(-step.lead), true)
+		if err != nil || len(req) != step.want {
+			t.Fatal(step, len(req), err)
+		}
+	}
+}

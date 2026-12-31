@@ -43,7 +43,7 @@ func (l Ledger) Refresh(ctx context.Context, calls []Call, now time.Time, dispat
 	seen := map[string]bool{}
 	var out []Request
 	for _, c := range calls {
-		if c.End <= n || c.Start > n+18000 {
+		if c.End <= n || (!c.fromBooking && c.Start > n+18000) {
 			continue
 		}
 		if seen[c.Key] || len(c.Key) != 64 || len(c.Room) != 64 || len(c.Scope) != 64 || c.Start >= c.End || len(c.External) == 0 || len(c.External) > 24 {
@@ -74,7 +74,7 @@ func (l Ledger) Refresh(ctx context.Context, calls []Call, now time.Time, dispat
 		if err != nil {
 			return nil, err
 		}
-		if !dispatch || c.Start <= n+60 || c.Start > n+14400 {
+		if !dispatch || c.Start <= n+60 || (!c.fromBooking && c.Start > n+14400) {
 			continue
 		}
 		// Reserve every recipient before transport. Lost acknowledgements cannot

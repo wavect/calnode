@@ -41,6 +41,7 @@ type Call struct {
 	Start, End                       int64
 	External                         []string
 	Booked                           *bool
+	fromBooking                      bool
 }
 
 func Hash(values ...string) string {
