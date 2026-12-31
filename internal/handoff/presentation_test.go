@@ -195,10 +195,10 @@ func TestMeetingPolicyIsolation(t *testing.T) {
 
 func TestLocalizedCaptionsPreserveOnlyExactStoredTerms(t *testing.T) {
 	for _, tc := range []struct{ lang, label, link, previous, priorLink string }{
-		{"de", "Auf Example-Servern aufzeichnen und per KI zusammenfassen", "Datenschutz", "Gespräch für eine kostenlose KI-Zusammenfassung aufzeichnen", "Details & Datenschutz"},
-		{"en", "Record and summarize with AI on Example servers", "Privacy", "Record this meeting for a free AI summary", "Details & privacy"},
-		{"es", "Grabar y resumir con IA en servidores de Example", "Privacidad", "Grabar la reunión para obtener un resumen gratuito con IA", "Detalles y privacidad"},
-		{"zh", "在 Example 服务器上录制会议并生成 AI 摘要", "隐私政策", "录制本次会议以生成免费 AI 摘要", "详情与隐私"},
+		{"de", "Auf Example-Servern für Transkript und KI-Zusammenfassung aufzeichnen", "Datenschutz", "Gespräch für eine kostenlose KI-Zusammenfassung aufzeichnen", "Details & Datenschutz"},
+		{"en", "Record for a transcript and AI summary on Example servers", "Privacy", "Record this meeting for a free AI summary", "Details & privacy"},
+		{"es", "Grabar para obtener la transcripción y el resumen de IA en servidores de Example", "Privacidad", "Grabar la reunión para obtener un resumen gratuito con IA", "Detalles y privacidad"},
+		{"zh", "在 Example 服务器上录制会议并生成转写文本和 AI 摘要", "隐私政策", "录制本次会议以生成免费 AI 摘要", "详情与隐私"},
 	} {
 		t.Run(tc.lang, func(t *testing.T) {
 			yes, no := true, false
@@ -210,6 +210,13 @@ func TestLocalizedCaptionsPreserveOnlyExactStoredTerms(t *testing.T) {
 				o := f.cfg.Offer(tc.lang)
 				if o.Label != tc.label || o.PrivacyLabel != tc.link {
 					t.Fatal("wrong caption")
+				}
+				if !restoreSummaryOnly(o) {
+					t.Fatal("missing transcript offer")
+				}
+				summaryOnly := hashOffer(o)
+				if bytes.Equal(summaryOnly, f.cfg.OfferHash(tc.lang)) || !f.cfg.MatchesStoredOffer(tc.lang, summaryOnly) {
+					t.Fatal("summary-only evidence lost")
 				}
 				if !restoreReviewedTerms(o) {
 					t.Fatal("missing recipient notice")
