@@ -62,6 +62,12 @@ func (c Config) MatchesStoredOffer(lang string, stored []byte) bool {
 	if !o.Checkbox() {
 		return false
 	}
+	if !restoreSummaryOnly(o) {
+		return false
+	}
+	if hmac.Equal(stored, hashOffer(o)) {
+		return true
+	}
 	if !restoreReviewedTerms(o) {
 		return false
 	}
@@ -154,5 +160,33 @@ func restoreReviewedTerms(o *Offer) bool {
 		return false
 	}
 	o.Details = strings.Replace(o.Details, current, prior, 1)
+	return true
+}
+
+// Match prior bookings without upgrading a summary-only release to a transcript.
+func restoreSummaryOnly(o *Offer) bool {
+	var current, prior, label, oldLabel string
+	switch o.Lang {
+	case "de":
+		current, prior = "Nur die ausgewählte Person erhält Zugriff auf das vollständige KI-Transkript der Aufnahme und eine separate KI-Zusammenfassung.", "Nur die ausgewählte Person erhält Zugriff auf die KI-Zusammenfassung."
+		label, oldLabel = "-Servern für Transkript und KI-Zusammenfassung aufzeichnen", "-Servern aufzeichnen und per KI zusammenfassen"
+	case "en":
+		current, prior = "Only the selected recipient can access the full AI transcript of the recording and a separate AI summary.", "Only the selected recipient can access the AI summary."
+		label, oldLabel = "Record for a transcript and AI summary on ", "Record and summarize with AI on "
+	case "es":
+		current, prior = "Solo la persona seleccionada puede acceder a la transcripción íntegra de la grabación y a un resumen de IA por separado.", "Solo la persona seleccionada puede acceder al resumen de IA."
+		label, oldLabel = "Grabar para obtener la transcripción y el resumen de IA en servidores de ", "Grabar y resumir con IA en servidores de "
+	case "zh":
+		current, prior = "仅指定接收人可以查阅录制内容的完整转写文本和单独的 AI 文字摘要。", "仅指定接收人可以查阅 AI 文字摘要。"
+		label, oldLabel = " 服务器上录制会议并生成转写文本和 AI 摘要", " 服务器上录制会议并生成 AI 摘要"
+
+	default:
+		return false
+	}
+	if strings.Count(o.Details, current) != 1 || strings.Count(o.Label, label) != 1 {
+		return false
+	}
+	o.Details = strings.Replace(o.Details, current, prior, 1)
+	o.Label = strings.Replace(o.Label, label, oldLabel, 1)
 	return true
 }
